@@ -8,6 +8,8 @@
 import { getDB, ImageAssetRecord } from './idb';
 import { syncEngine } from '../services/sync/syncEngine';
 import { assetManager } from '../services/assets/assetManager';
+import { assetIds, portableHTML } from '../services/sync/protocol.mjs';
+import { BackupAsset, decodeAssets, encodeAsset } from './backupAssets';
 import { validateLegacyBackup } from './backupValidation';
 import { queueLocalChange, OutboxEntity } from '../services/sync/outbox';
 import { getSyncBinding } from '../services/sync/outboxContext';
@@ -554,7 +556,7 @@ export async function loadTrash(): Promise<{ sections: Section[]; pages: Page[] 
 }
 
 export interface FullDatabaseBackup {
-  version: number;
+  version: 2;
   exportedAt: number;
   data: {
     notebooks: Notebook[];
@@ -563,6 +565,7 @@ export interface FullDatabaseBackup {
     strokes: Stroke[];
     shapes: ShapeObject[];
     textBlocks: TextBlock[];
+    assets: BackupAsset[];
   };
 }
 
@@ -572,15 +575,22 @@ export interface FullDatabaseBackup {
  */
 export async function exportFullBackup(): Promise<string> {
   const db = await getDB();
-  const tx = db.transaction(['notebooks', 'sections', 'pages', 'strokes', 'shapes', 'textBlocks'], 'readonly');
+  const tx = db.transaction(['notebooks', 'sections', 'pages', 'strokes', 'shapes', 'textBlocks', 'assets'], 'readonly');
   const [notebooks, sections, pages, strokes, shapes, textBlocks] = await Promise.all([
     tx.objectStore('notebooks').getAll(), tx.objectStore('sections').getAll(), tx.objectStore('pages').getAll(),
     tx.objectStore('strokes').getAll(), tx.objectStore('shapes').getAll(), tx.objectStore('textBlocks').getAll(),
   ]);
+  // Read only referenced originals in the same snapshot as the notes.
+  const originals = await Promise.all(assetIds({ textBlocks }).map(id => tx.objectStore('assets').get(id)));
   await tx.done;
+  const assets: BackupAsset[] = [];
+  for (const record of originals) {
+    if (!record?.blob?.size) throw new Error('Не все изображения доступны на устройстве. Загрузите их и повторите экспорт.');
+    assets.push(await encodeAsset(record));
+  }
 
   const backup: FullDatabaseBackup = {
-    version: 1,
+    version: 2,
     exportedAt: Date.now(),
     data: {
       notebooks,
@@ -588,11 +598,13 @@ export async function exportFullBackup(): Promise<string> {
       pages,
       strokes,
       shapes,
-      textBlocks,
+      textBlocks: textBlocks.map(tb => ({ ...tb, contentHTML: portableHTML(tb.contentHTML) })),
+      assets,
     },
   };
 
-  return JSON.stringify(backup, null, 2);
+  validateLegacyBackup({ version: 1, data: backup.data });
+  return JSON.stringify(backup);
 }
 
 /**
@@ -601,8 +613,11 @@ export async function exportFullBackup(): Promise<string> {
  */
 export async function importFullBackup(backupJson: string): Promise<{ success: boolean; stats: string }> {
   const parsed = JSON.parse(backupJson);
-  validateLegacyBackup(parsed);
-  syncEngine.invalidateCloudCheckpoints();
+  // Both versions share the same six note tables. V1 had no image payload.
+  validateLegacyBackup(parsed?.version === 2 ? { version: 1, data: parsed.data } : parsed);
+  const assets = parsed.version === 2
+    ? await decodeAssets(parsed.data.assets, assetIds(parsed.data))
+    : [];
 
   const {
     notebooks = [],
@@ -614,28 +629,38 @@ export async function importFullBackup(backupJson: string): Promise<{ success: b
   } = parsed.data;
 
   const db = await getDB();
-  const tx = db.transaction(['notebooks', 'sections', 'pages', 'strokes', 'shapes', 'textBlocks'], 'readwrite');
+  syncEngine.invalidateCloudCheckpoints();
+  const tx = db.transaction(['notebooks', 'sections', 'pages', 'strokes', 'shapes', 'textBlocks', 'assets'], 'readwrite');
 
-  await tx.objectStore('notebooks').clear();
-  await tx.objectStore('sections').clear();
-  await tx.objectStore('pages').clear();
-  await tx.objectStore('strokes').clear();
-  await tx.objectStore('shapes').clear();
-  await tx.objectStore('textBlocks').clear();
+  try {
+    await tx.objectStore('notebooks').clear();
+    await tx.objectStore('sections').clear();
+    await tx.objectStore('pages').clear();
+    await tx.objectStore('strokes').clear();
+    await tx.objectStore('shapes').clear();
+    await tx.objectStore('textBlocks').clear();
 
-  for (const nb of notebooks) await tx.objectStore('notebooks').put(nb);
-  for (const sec of sections) await tx.objectStore('sections').put(sec);
-  for (const pg of pages) await tx.objectStore('pages').put(pg);
-  for (const str of strokes) await tx.objectStore('strokes').put(str);
-  for (const sh of shapes) await tx.objectStore('shapes').put(sh);
-  for (const tb of textBlocks) await tx.objectStore('textBlocks').put(tb);
+    for (const nb of notebooks) await tx.objectStore('notebooks').put(nb);
+    for (const sec of sections) await tx.objectStore('sections').put(sec);
+    for (const pg of pages) await tx.objectStore('pages').put(pg);
+    for (const str of strokes) await tx.objectStore('strokes').put(str);
+    for (const sh of shapes) await tx.objectStore('shapes').put(sh);
+    for (const tb of textBlocks) await tx.objectStore('textBlocks').put(tb);
 
-  await tx.done;
+    // Preserve unrelated originals (legacy copies and archived cloud versions).
+    for (const asset of assets) await tx.objectStore('assets').put(asset);
+    await tx.done;
+  } catch (error) {
+    try { tx.abort(); } catch { /* IndexedDB may already have aborted. */ }
+    await tx.done.catch(() => {});
+    throw error;
+  }
+  for (const asset of assets) assetManager.revoke(asset.id);
   syncEngine.invalidateCloudCheckpoints();
 
   return {
     success: true,
-    stats: `Восстановлено: ${notebooks.length} блокнотов, ${sections.length} разделов, ${pages.length} страниц, ${strokes.length} штрихов.`,
+    stats: `Восстановлено: ${notebooks.length} блокнотов, ${sections.length} разделов, ${pages.length} страниц, ${strokes.length} штрихов, ${assets.length} изображений.`,
   };
 }
 

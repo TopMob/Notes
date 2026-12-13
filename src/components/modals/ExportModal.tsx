@@ -1,5 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import React, { useState } from 'react';
+import { CLERK_PUBLISHABLE_KEY } from '../../config/clerk';
+import { exportFullBackup, importFullBackup } from '../../db/storage';
 import { assetManager } from '../../services/assets/assetManager';
 import { X, Image, FileJson, FileText, Download, Upload } from 'lucide-react';
 import { useCanvasStore } from '../../store/useCanvasStore';
@@ -24,14 +26,14 @@ export const ExportModal: React.FC = () => {
 
   if (!isExportOpen) return null;
 
-  // Экспорт страницы в PNG
-  const handleExportPng = async () => {
+  // Both formats render the entire note, independent of the current viewport.
+  const exportPage = async (format: 'png' | 'pdf') => {
     if (isExporting) return;
     setIsExporting(true); setExportError(null);
     const releases: (() => void)[] = [];
     const offscreen = document.createElement('canvas');
     try {
-      const { planPngTiles, canvasPng, zipFiles } = await import('../../utils/pngExport');
+      const { planPngTiles, planPrintTiles, printPages, canvasPng, zipFiles } = await import('../../utils/pngExport');
       for (const tb of textBlocks) {
         const template = document.createElement('template'); template.innerHTML = tb.contentHTML;
         for (const img of template.content.querySelectorAll('img[data-asset-id]')) {
@@ -76,7 +78,7 @@ export const ExportModal: React.FC = () => {
       const width = Math.max(400, maxX - minX + padding * 2);
       const height = Math.max(300, maxY - minY + padding * 2);
 
-      const tiles = planPngTiles(width, height);
+      const tiles = format === 'pdf' ? planPrintTiles(width, height) : planPngTiles(width, height);
       const files: { name: string; blob: Blob }[] = [];
       // 4. Отрисовка перьевых штрихов и фигур в хронологическом порядке
       type VisualItem = { item: typeof strokes[0] | typeof shapes[0]; time: number; isStroke: boolean };
@@ -220,6 +222,11 @@ export const ExportModal: React.FC = () => {
         // Release the bitmap before rendering another tile; PNG blobs stay compressed.
         offscreen.width = 0; offscreen.height = 0;
       }
+      if (format === 'pdf') {
+        await printPages(files.map(file => file.blob));
+        setExportOpen(false);
+        return;
+      }
       if (files.length > 1) files.push({ name: 'layout.json', blob: new Blob([JSON.stringify({ width, height, scale: 2, origin: {x:minX-padding,y:minY-padding}, tiles }, null, 2)], {type:'application/json'}) });
       const blob = files.length === 1 ? files[0].blob : await zipFiles(files);
       const url = URL.createObjectURL(blob);
@@ -239,19 +246,13 @@ export const ExportModal: React.FC = () => {
     }
   };
 
-  // Экспорт страницы в PDF (через системный диалог PDF печати)
-  const handleExportPdf = () => {
-    setExportOpen(false);
-    setTimeout(() => {
-      window.print();
-    }, 150);
-  };
-
   // Экспорт всей базы в JSON-бэкап
   const handleExportJson = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    setExportError(null);
     try {
       await useCanvasStore.getState().flushAllSaves();
-      const { exportFullBackup } = await import('../../db/storage');
       const jsonString = await exportFullBackup();
       const blob = new Blob([jsonString], { type: 'application/json' });
       const fileName = `onenote_backup_${new Date().toISOString().slice(0, 10)}.json`;
@@ -263,42 +264,51 @@ export const ExportModal: React.FC = () => {
       a.click();
       URL.revokeObjectURL(url);
       setExportOpen(false);
-    } catch (err: any) {
-      alert('Ошибка при создании бэкапа: ' + err.message);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Не удалось создать копию.');
+    } finally {
+      setIsExporting(false);
     }
   };
 
   // Импорт из JSON бэкапа
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-
+    e.target.value = '';
+    if (!file || isExporting || !window.confirm('Восстановление заменит все локальные заметки данными из файла. Продолжить?')) return;
+    setIsExporting(true);
+    setExportError(null);
     try {
-      const { importFullBackup } = await import('../../db/storage');
+      await useCanvasStore.getState().flushAllSaves();
       const jsonStr = await file.text();
       const res = await importFullBackup(jsonStr);
       alert(res.stats + ' Приложение будет перезагружено.');
       window.location.reload();
-    } catch (err: any) {
-      alert('Ошибка при чтении файла бэкапа: ' + (err as Error).message);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Не удалось восстановить заметки.');
+    } finally {
+      setIsExporting(false);
     }
   };
 
   return (
-    <div className="modal-backdrop" onClick={() => setExportOpen(false)}>
+    <div className="modal-backdrop" onClick={() => !isExporting && setExportOpen(false)}>
       <div className="modal-content export-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>Файл / Экспорт данных</h3>
-          <button className="modal-close-btn" onClick={() => setExportOpen(false)}>
+          <button className="modal-close-btn" onClick={() => !isExporting && setExportOpen(false)}>
             <X size={18} />
           </button>
         </div>
 
         <div className="modal-body" aria-busy={isExporting}>
+          {!CLERK_PUBLISHABLE_KEY && (
+            <p className="export-local-info">Заметки хранятся в этом браузере. Облако не подключено. Перед очисткой данных браузера сохраните копию JSON.</p>
+          )}
           {exportError && <p role="alert">{exportError}</p>}
           <div className="export-options-grid">
             {/* 1. PNG */}
-            <button className="export-card" disabled={isExporting} onClick={handleExportPng}>
+            <button className="export-card" disabled={isExporting} onClick={() => exportPage('png')}>
               <div className="export-card-icon">
                 <Image size={24} />
               </div>
@@ -310,25 +320,25 @@ export const ExportModal: React.FC = () => {
             </button>
 
             {/* 2. PDF */}
-            <button className="export-card" onClick={handleExportPdf}>
+            <button className="export-card" disabled={isExporting} onClick={() => exportPage('pdf')}>
               <div className="export-card-icon">
                 <FileText size={24} />
               </div>
               <div className="export-card-info">
                 <h4>Экспорт в PDF</h4>
-                <p>Сохранение страницы в формате PDF для документов и отправки</p>
+                <p>В диалоге печати выберите «Сохранить как PDF».</p>
               </div>
               <Download size={18} className="card-action-icon" />
             </button>
 
             {/* 3. JSON Бэкап */}
-            <button className="export-card" onClick={handleExportJson}>
+            <button className="export-card" disabled={isExporting} onClick={handleExportJson}>
               <div className="export-card-icon">
                 <FileJson size={24} />
               </div>
               <div className="export-card-info">
                 <h4>Копия заметок (JSON)</h4>
-                <p>Блокноты, текст и рисунки. Файлы изображений в этот формат не входят.</p>
+                <p>Все блокноты, текст, рисунки и оригиналы вставленных изображений.</p>
               </div>
               <Download size={18} className="card-action-icon" />
             </button>
@@ -343,6 +353,7 @@ export const ExportModal: React.FC = () => {
                 <p>Загрузить ранее экспортированную резервную копию блокнотов</p>
               </div>
               <input
+                disabled={isExporting}
                 type="file"
                 accept=".json,application/json"
                 onChange={handleImportJson}

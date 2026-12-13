@@ -33,6 +33,8 @@ try {
   await context.route('**/src/db/storage.ts*',route=>route.fulfill({contentType:'application/javascript',body:`
     export async function savePageDiff(id,diff){window.writes.push({id,diff:structuredClone(diff)});}
     export const savePageFull=savePageDiff;
+    export async function exportFullBackup(){throw Error('Use real storage for backups');}
+    export async function importFullBackup(){throw Error('Use real storage for backups');}
     export async function loadPageData(){return {strokes:[],shapes:[],textBlocks:[]};}
   `}));
   await context.route('**/src/store/useNotebookStore.ts*',route=>route.fulfill({contentType:'application/javascript',body:`export const useNotebookStore=()=>({activePage:{title:'Fixture'}});`}));
@@ -92,7 +94,13 @@ try {
       const main=visible.filter(s=>s.tool!=='highlighter').sort((a,b)=>itemTime(a)-itemTime(b));
       for(const item of [...markers,...main]) 'tool' in item?drawStrokeToCanvas(ctx,item):drawShapeToCanvas(ctx,item);
       const expected=ctx.getImageData(0,0,reference.width,reference.height).data;
-      const got=actual.getContext('2d').getImageData(0,0,actual.width,actual.height).data;
+      // Repeated getImageData on the live canvas can switch Chromium to CPU
+      // rasterization while the fresh reference still uses GPU antialiasing.
+      const snapshot=document.createElement('canvas');
+      snapshot.width=actual.width; snapshot.height=actual.height;
+      const snapshotCtx=snapshot.getContext('2d');
+      snapshotCtx.drawImage(actual,0,0);
+      const got=snapshotCtx.getImageData(0,0,actual.width,actual.height).data;
       return expected.every((byte,i)=>byte===got[i]);
     }),true,'incremental layer must match a full redraw pixel for pixel');
   };

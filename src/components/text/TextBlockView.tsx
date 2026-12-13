@@ -1,6 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
-import { renderFormulaInto } from '../../utils/formulaRendering';
 import { GripHorizontal, X } from 'lucide-react';
 import { TextBlock } from '../../types/textblock';
 import { useCanvasStore } from '../../store/useCanvasStore';
@@ -115,19 +114,18 @@ export const TextBlockView = React.memo(function TextBlockView({
   useEffect(() => {
     if (!contentRef.current) return;
 
-    // Ищем блоки с атрибутом data-latex или формулы $...$
-    const formulaBlocks = contentRef.current.querySelectorAll('.katex-rendered-block');
-    formulaBlocks.forEach((el) => {
-      const latex = el.getAttribute('data-latex');
-      if (latex) {
-        try {
-          renderFormulaInto(el, latex);
-        } catch {
-          // fallback
-        }
+    const formulas = contentRef.current.querySelectorAll('.katex-rendered-block[data-latex]');
+    if (!formulas.length) return;
+    let active = true;
+    void import('../../utils/formulaRendering').then(({ renderFormulaInto }) => {
+      if (!active) return;
+      for (const element of formulas) {
+        const latex = element.getAttribute('data-latex');
+        if (latex && element.isConnected) renderFormulaInto(element, latex);
       }
-    });
-  }, [block.contentHTML]);
+    }).catch(() => { /* Keep the editable LaTeX if the renderer is unavailable. */ });
+    return () => { active = false; };
+  }, [block.id, block.contentHTML]);
 
   // Keep live images owned while mounted, including asynchronous hydration.
   useEffect(() => {
@@ -272,13 +270,9 @@ export const TextBlockView = React.memo(function TextBlockView({
     if (target) {
       const currentLatex = target.getAttribute('data-latex') || '';
       const updatedLatex = prompt('Редактировать формулу KaTeX (LaTeX):', currentLatex);
-      if (updatedLatex !== null && updatedLatex.trim()) {
+      if (updatedLatex !== null && updatedLatex.trim() && updatedLatex.trim() !== currentLatex) {
         target.setAttribute('data-latex', updatedLatex.trim());
-        try {
-          renderFormulaInto(target, updatedLatex.trim());
-        } catch {
-          target.innerText = `$${updatedLatex}$`;
-        }
+        target.textContent = '$' + updatedLatex.trim() + '$';
         if (contentRef.current) {
           lastHtmlRef.current = contentRef.current.innerHTML;
           updateTextBlock(block.id, { contentHTML: contentRef.current.innerHTML });

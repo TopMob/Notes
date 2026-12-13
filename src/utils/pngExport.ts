@@ -1,3 +1,5 @@
+import { crc32 } from './crc32';
+
 export interface ExportTile { x: number; y: number; width: number; height: number }
 
 /** Preserve 2x resolution; bound each canvas to 64 MiB of RGBA pixels. */
@@ -14,24 +16,48 @@ export function planPngTiles(width: number, height: number): ExportTile[] {
   return tiles;
 }
 
-export function canvasPng(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Браузер не смог создать PNG.')), 'image/png'));
+// A4 portrait with 10 mm margins. Keep the same scale on every sheet.
+export function planPrintTiles(width: number, height: number): ExportTile[] {
+  const pageWidth = Math.max(800, Math.min(1400, Math.ceil(width)));
+  const pageHeight = Math.floor(pageWidth * 277 / 190);
+  const columns = Math.ceil(width / pageWidth);
+  const rows = Math.ceil(height / pageHeight);
+  if (!Number.isFinite(columns * rows) || columns * rows > 256 || columns < 1 || rows < 1) {
+    throw new Error('Слишком большая область печати. Проверьте содержимое страницы.');
+  }
+  return Array.from({ length: columns * rows }, (_, i) => ({
+    x: (i % columns) * pageWidth, y: Math.floor(i / columns) * pageHeight,
+    width: pageWidth, height: pageHeight,
+  }));
 }
 
-const crcTable = Uint32Array.from({length:256}, (_,i) => {
-  let crc=i; for(let bit=0;bit<8;bit++) crc=(crc&1)?0xedb88320^(crc>>>1):crc>>>1;
-  return crc>>>0;
-});
-async function crc32(blob: Blob): Promise<number> {
-  let crc=0xffffffff;
-  const reader=blob.stream().getReader();
+export async function printPages(pages: Blob[]) {
+  const container = document.createElement('div');
+  container.className = 'note-print-pages';
+  const urls = pages.map(blob => URL.createObjectURL(blob));
+  const cleanup = () => {
+    container.remove();
+    urls.forEach(url => URL.revokeObjectURL(url));
+    window.removeEventListener('afterprint', cleanup);
+  };
   try {
-    while (true) {
-      const {done,value}=await reader.read(); if(done) break;
-      for(const byte of value) crc=crcTable[(crc^byte)&255]^(crc>>>8);
+    for (const url of urls) {
+      const image = new Image();
+      image.src = url;
+      container.append(image);
+      await image.decode();
     }
-  } finally { reader.releaseLock(); }
-  return (crc^0xffffffff)>>>0;
+    document.body.append(container);
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+export function canvasPng(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Браузер не смог создать PNG.')), 'image/png'));
 }
 
 /** PNG is already compressed. Store its bytes verbatim in a standards ZIP32 archive. */

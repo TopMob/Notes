@@ -376,6 +376,45 @@ try {
   await page.waitForFunction(() => document.querySelector('img[data-asset-id="late-image"]')?.naturalWidth === 1);
   await page.evaluate(() => { window.fixtureImageRoot.unmount(); document.getElementById('late-asset-fixture').remove(); });
   console.log('An image arriving after its text block hydrated immediately without reopening or rewriting the canvas.');
+  await page.evaluate(async () => {
+    const { getDB } = await import('/src/db/idb.ts');
+    const storage = await import('/src/db/storage.ts?outbox-test');
+    const db = await getDB();
+    const check = (condition, message) => { if (!condition) throw Error(message); };
+    const [page] = await db.getAll('pages');
+    const canvas = document.createElement('canvas');
+    canvas.width = 3; canvas.height = 2;
+    const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    const asset = { id: 'original', blob, pageId: page.id, mimeType: blob.type, createdAt: 1 };
+    const block = { id: 'pictures', pageId: page.id, x: 0, y: 0, width: 100, zIndex: 1,
+      contentHTML: '<img src="blob:old" data-asset-id="original">'.repeat(2) };
+    await db.put('assets', asset);
+    await db.put('assets', { ...asset, id: 'unreferenced' });
+    await db.put('textBlocks', block);
+    const json = await storage.exportFullBackup();
+    const backup = JSON.parse(json);
+    check(backup.version === 2 && backup.data.assets.length === 1 && !json.includes('blob:old'), 'Nonportable image backup');
+    await db.delete('assets', asset.id);
+    let rejected = false;
+    try { await storage.exportFullBackup(); } catch { rejected = true; }
+    check(rejected, 'Incomplete backup was silently exported');
+    await db.delete('textBlocks', block.id);
+    for (const assets of [[], [{ ...backup.data.assets[0], base64: 'AAAA' }]]) {
+      const bad = structuredClone(backup);
+      bad.data.assets = assets;
+      rejected = false;
+      try { await storage.importFullBackup(JSON.stringify(bad)); } catch { rejected = true; }
+      check(rejected && !await db.get('textBlocks', block.id), 'Invalid image replaced existing notes');
+    }
+    await storage.importFullBackup(json);
+    const restored = await db.get('assets', asset.id);
+    const bytes = async b => new Uint8Array(await b.arrayBuffer()).join(',');
+    check(restored.blob.type === blob.type && await bytes(restored.blob) === await bytes(blob), 'Image bytes changed');
+    delete backup.data.assets;
+    await storage.importFullBackup(JSON.stringify({ version: 1, data: backup.data }));
+    check(await db.get('assets', asset.id) && await db.get('textBlocks', block.id), 'Legacy import lost existing image');
+  });
+  console.log('Image backup: deduplication, missing/corrupt originals, byte equality and legacy restore passed.');
   const uiPage = await context.newPage();
   await uiPage.route('**/node_modules/.vite/deps/@clerk_clerk-react.js*', route => route.fulfill({ contentType: 'application/javascript', body: 'export function useUser(){return {isSignedIn:true,user:{id:"fixture-user",fullName:"Тестовый профиль"}}}' }));
   await uiPage.goto(`${server.resolvedUrls.local[0]}__sync-conflicts`);

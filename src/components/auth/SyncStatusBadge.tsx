@@ -1,3 +1,4 @@
+import { CLERK_PUBLISHABLE_KEY } from '../../config/clerk';
 import React from 'react';
 import { RefreshCw, AlertCircle, HardDrive, CheckCircle2 } from 'lucide-react';
 import { useSyncStore } from '../../services/sync/syncEngine';
@@ -5,15 +6,15 @@ import { useUiStore } from '../../store/useUiStore';
 
 export const SyncStatusBadge: React.FC = () => {
   const { providerType, status, userId, errorMessage } = useSyncStore();
-  const { setCloudSettingsOpen } = useUiStore();
+  const { setCloudSettingsOpen, setExportOpen } = useUiStore();
 
   const isLocalOnly = !userId || providerType === 'local';
 
   return (
     <button
       className={`sync-badge-btn ${status} ${isLocalOnly ? 'mode-local' : 'mode-cloud'}`}
-      onClick={() => setCloudSettingsOpen(true)}
-      title={errorMessage || 'Настройки хранилища и синхронизации'}
+      onClick={() => CLERK_PUBLISHABLE_KEY ? setCloudSettingsOpen(true) : setExportOpen(true)}
+      title={CLERK_PUBLISHABLE_KEY ? errorMessage || 'Настройки хранилища и синхронизации' : 'Локальное хранилище и резервные копии'}
     >
       {isLocalOnly ? (
         <>

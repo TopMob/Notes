@@ -16,6 +16,17 @@ test('append rendering rejects markers, edits, camera changes, undo and ambiguou
   assert.equal(appendOnlyItem(previous,{...previous,strokes:[a,{...b,createdAt:10}]}),null);
 });
 
+test('print sheets cover a wide, tall note at a consistent scale in reading order', () => {
+  const {planPrintTiles} = loadTs('src/utils/pngExport.ts');
+  const sheets = planPrintTiles(2100, 4000);
+  assert.equal(sheets.length, 4);
+  const {width, height} = sheets[0];
+  assert.ok(width * 2 >= 2100 && height * 2 >= 4000);
+  assert.deepEqual(sheets.map(s => [s.x, s.y]), [[0,0],[width,0],[0,height],[width,height]]);
+  assert.ok(sheets.every(s => s.width === width && s.height === height));
+  assert.throws(() => planPrintTiles(1e8, 1e8));
+});
+
 test('PNG tiling preserves all pixels at 2x and ZIP preserves every original byte and CRC', async () => {
   const {planPngTiles,zipFiles}=loadTs('src/utils/pngExport.ts');
   for (const [width,height] of [[1000,1000],[6000,7000],[100,30000]]) {
@@ -44,6 +55,7 @@ test('PNG tiling preserves all pixels at 2x and ZIP preserves every original byt
 test('unchanged formulas reuse HTML without replacing their DOM; edits invalidate the cache', () => {
   let calls = 0, writes = 0, html = '';
   const {renderFormulaInto} = loadTs('src/utils/formulaRendering.ts', {
+    'katex/dist/katex.min.css': {},
     katex: {default:{renderToString:latex=>{calls++;return `<span>${latex}</span>`;}}},
   });
   const element = { get innerHTML(){return html;}, set innerHTML(value){writes++;html=value;} };

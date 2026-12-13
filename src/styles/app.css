@@ -2680,5 +2680,24 @@
   outline-offset: 2px;
 }
 
+.export-local-info {
+  font-size: 13px;
+  line-height: 1.5;
+  margin-bottom: var(--sp-3);
+  color: var(--ink-secondary);
+}
 
+.note-print-pages { display: none; }
 
+@media print {
+  @page { size: A4 portrait; margin: 10mm; }
+  html, body { height: auto; overflow: visible; background: white; }
+  body:has(.note-print-pages) #root { display: none; }
+  .note-print-pages { display: block; }
+  .note-print-pages img { width: 100%; max-height: 276mm; object-fit: contain; object-position: top left; }
+  .note-print-pages img + img { break-before: page; }
+
+  /* Direct Ctrl+P prints just the visible canvas. */
+  .app-container > :not(.app-main-layout), .app-main-layout > aside,
+  .canvas-selection, .text-block-handle, .text-block-resize-handle { display: none !important; }
+}
