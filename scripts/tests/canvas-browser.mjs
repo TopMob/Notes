@@ -33,7 +33,7 @@ try {
   await context.route('**/src/db/storage.ts*',route=>route.fulfill({contentType:'application/javascript',body:`
     export async function savePageDiff(id,diff){window.writes.push({id,diff:structuredClone(diff)});}
     export const savePageFull=savePageDiff;
-    export async function exportFullBackup(){throw Error('Use real storage for backups');}
+    export async function exportBackupFile(){throw Error('Use real storage for backups');}
     export async function importFullBackup(){throw Error('Use real storage for backups');}
     export async function loadPageData(){return {strokes:[],shapes:[],textBlocks:[]};}
   `}));

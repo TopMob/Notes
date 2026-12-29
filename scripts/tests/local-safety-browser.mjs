@@ -385,8 +385,13 @@ try {
     const check = (condition, message) => { if (!condition) throw Error(message); };
     const [page] = await db.getAll('pages');
     const canvas = document.createElement('canvas');
-    canvas.width = 3; canvas.height = 2;
+    canvas.width = 512; canvas.height = 320;
+    const ctx = canvas.getContext('2d');
+    const pixels = ctx.createImageData(canvas.width,canvas.height);
+    for (let i=0; i<pixels.data.length; i+=65536) crypto.getRandomValues(pixels.data.subarray(i,i+65536));
+    ctx.putImageData(pixels,0,0);
     const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    check(blob.size > 2 * 192 * 1024, 'Expected a multi-chunk PNG');
     const asset = { id: 'original', blob, pageId: page.id, mimeType: blob.type, createdAt: 1 };
     const block = { id: 'pictures', pageId: page.id, x: 0, y: 0, width: 100, zIndex: 1,
       contentHTML: '<img src="blob:old" data-asset-id="original">'.repeat(2) };

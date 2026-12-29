@@ -2,7 +2,8 @@ import { useShallow } from 'zustand/react/shallow';
 import React, { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { CLERK_PUBLISHABLE_KEY } from '../../config/clerk';
-import { exportFullBackup, importFullBackup } from '../../db/storage';
+import { exportBackupFile, importFullBackup } from '../../db/storage';
+import { readBackupFile, supportsGzip } from '../../db/backupFile';
 import { assetManager } from '../../services/assets/assetManager';
 import { X, Image, FileJson, FileText, Download, Upload } from 'lucide-react';
 import { useCanvasStore } from '../../store/useCanvasStore';
@@ -283,22 +284,21 @@ export const ExportModal: React.FC = () => {
   };
 
   // Экспорт всей базы в JSON-бэкап
-  const handleExportJson = async () => {
+  const handleExportJson = async (gzip: boolean) => {
     if (isExporting) return;
     setIsExporting(true);
     setExportError(null);
     try {
       await useCanvasStore.getState().flushAllSaves();
-      const jsonString = await exportFullBackup();
-      const blob = new Blob([jsonString], { type: 'application/json' });
-      const fileName = `onenote_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      const blob = await exportBackupFile(gzip);
+      const fileName = `onenote_backup_${new Date().toISOString().slice(0, 10)}.json${gzip ? '.gz' : ''}`;
 
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = fileName;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
       setExportOpen(false);
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'Не удалось создать копию.');
@@ -316,7 +316,7 @@ export const ExportModal: React.FC = () => {
     setExportError(null);
     try {
       await useCanvasStore.getState().flushAllSaves();
-      const jsonStr = await file.text();
+      const jsonStr = await readBackupFile(file);
       const res = await importFullBackup(jsonStr);
       alert(res.stats + ' Приложение будет перезагружено.');
       window.location.reload();
@@ -368,30 +368,38 @@ export const ExportModal: React.FC = () => {
             </button>
 
             {/* 3. JSON Бэкап */}
-            <button className="export-card" disabled={isExporting} onClick={handleExportJson}>
+            <button className="export-card" disabled={isExporting} onClick={() => handleExportJson(false)}>
               <div className="export-card-icon">
                 <FileJson size={24} />
               </div>
               <div className="export-card-info">
                 <h4>Копия заметок (JSON)</h4>
-                <p>Все блокноты, текст, рисунки и оригиналы вставленных изображений.</p>
+                <p>Все блокноты, текст, рисунки и сохранённые изображения.</p>
               </div>
               <Download size={18} className="card-action-icon" />
             </button>
 
-            {/* 4. Восстановление из JSON */}
+            {supportsGzip && <button className="export-card" disabled={isExporting} onClick={() => handleExportJson(true)}>
+              <div className="export-card-icon"><FileJson size={24} /></div>
+              <div className="export-card-info">
+                <h4>Сжатая копия (JSON.GZ)</h4>
+                <p>Те же данные без потерь. До 256 МиБ до сжатия.</p>
+              </div>
+              <Download size={18} className="card-action-icon" />
+            </button>}
+
             <label className="export-card import-card">
               <div className="export-card-icon">
                 <Upload size={24} />
               </div>
               <div className="export-card-info">
                 <h4>Восстановить из JSON</h4>
-                <p>Загрузить ранее экспортированную резервную копию блокнотов</p>
+                <p>Выберите JSON или JSON.GZ. Копия заменит локальные заметки.</p>
               </div>
               <input
                 disabled={isExporting}
                 type="file"
-                accept=".json,application/json"
+                accept=".json,.gz,application/json,application/gzip"
                 onChange={handleImportJson}
                 className="hidden-file-input"
               />

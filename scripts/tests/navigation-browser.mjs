@@ -62,6 +62,16 @@ try {
     await notes.getState().refreshFromStorage(new Set());
   });
 
+  const sizes = await page.evaluate(async () => {
+    const { readBackupFile } = await import('/src/db/backupFile.ts');
+    const plain = await storage.exportBackupFile(false);
+    const packed = await storage.exportBackupFile(true);
+    const a = JSON.parse(await plain.text()), b = JSON.parse(await readBackupFile(packed));
+    if (JSON.stringify(a.data) !== JSON.stringify(b.data)) throw Error('Backup contents changed');
+    return [plain.size,packed.size];
+  });
+  assert.ok(sizes[1] < sizes[0]);
+  console.log('3000 text blocks, JSON and JSON.GZ bytes:',sizes);
   await page.keyboard.press('Control+k');
   const input = page.locator('.search-modal-input');
   await input.fill('Архимед-42');

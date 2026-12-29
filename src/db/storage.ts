@@ -10,7 +10,8 @@ import { syncEngine } from '../services/sync/syncEngine';
 import { assetManager } from '../services/assets/assetManager';
 import { collectImageIds, inAssetHistory } from './assetHistory';
 import { assetIds, portableHTML } from '../services/sync/protocol.mjs';
-import { BackupAsset, decodeAssets, encodeAsset } from './backupAssets';
+import { BackupAsset, decodeAssets } from './backupAssets';
+import { makeBackupFile } from './backupFile';
 import { validateLegacyBackup } from './backupValidation';
 import { queueLocalChange, OutboxEntity } from '../services/sync/outbox';
 import { getSyncBinding } from '../services/sync/outboxContext';
@@ -616,6 +617,10 @@ export interface FullDatabaseBackup {
  * Гарантирует сохранение всех заметок и рукописных штрихов даже при сбое облака.
  */
 export async function exportFullBackup(): Promise<string> {
+  return (await exportBackupFile(false)).text();
+}
+
+export async function exportBackupFile(gzip: boolean): Promise<Blob> {
   const db = await getDB();
   const tx = db.transaction(['notebooks', 'sections', 'pages', 'strokes', 'shapes', 'textBlocks', 'assets'], 'readonly');
   const [notebooks, sections, pages, strokes, shapes, textBlocks] = await Promise.all([
@@ -625,28 +630,18 @@ export async function exportFullBackup(): Promise<string> {
   // Read only referenced originals in the same snapshot as the notes.
   const originals = await Promise.all(assetIds({ textBlocks }).map(id => tx.objectStore('assets').get(id)));
   await tx.done;
-  const assets: BackupAsset[] = [];
+  const assets: ImageAssetRecord[] = [];
   for (const record of originals) {
     if (!record?.blob?.size) throw new Error('Не все изображения доступны на устройстве. Загрузите их и повторите экспорт.');
-    assets.push(await encodeAsset(record));
+    assets.push(record);
   }
 
-  const backup: FullDatabaseBackup = {
-    version: 2,
-    exportedAt: Date.now(),
-    data: {
-      notebooks,
-      sections,
-      pages,
-      strokes,
-      shapes,
-      textBlocks: textBlocks.map(tb => ({ ...tb, contentHTML: portableHTML(tb.contentHTML) })),
-      assets,
-    },
+  const data = {
+    notebooks, sections, pages, strokes, shapes,
+    textBlocks: textBlocks.map(tb => ({ ...tb, contentHTML: portableHTML(tb.contentHTML) })),
   };
-
-  validateLegacyBackup({ version: 1, data: backup.data });
-  return JSON.stringify(backup);
+  validateLegacyBackup({ version: 1, data });
+  return makeBackupFile(data, assets, gzip);
 }
 
 /**

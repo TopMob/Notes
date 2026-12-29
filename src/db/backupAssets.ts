@@ -3,16 +3,6 @@ import { crc32 } from '../utils/crc32';
 
 export type BackupAsset = Omit<ImageAssetRecord, 'blob'> & { base64: string; crc32: number };
 
-export async function encodeAsset({ blob, ...metadata }: ImageAssetRecord): Promise<BackupAsset> {
-  const base64 = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve((reader.result as string).split(',')[1]);
-    reader.onerror = () => reject(new Error('Не удалось прочитать изображение для копии.'));
-    reader.readAsDataURL(blob);
-  });
-  return { ...metadata, base64, crc32: await crc32(blob) };
-}
-
 // Finish all decoding and checks before opening the replacement transaction.
 export async function decodeAssets(rows: unknown, requiredIds: string[]): Promise<ImageAssetRecord[]> {
   const invalid = () => new Error('В копии отсутствует или повреждено изображение. Заметки не изменены.');
