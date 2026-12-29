@@ -25,7 +25,7 @@ export type ToolType =
   | 'shape'
   | 'pan';
 
-export type ShapeType = 'line' | 'arrow' | 'rect' | 'ellipse' | 'axis';
+export type ShapeType = 'line' | 'arrow' | 'rect' | 'ellipse' | 'axis' | 'triangle' | 'right-triangle' | 'polygon' | 'polyline' | 'curve' | 'arc';
 
 export interface Stroke {
   groupId?: string;
@@ -50,6 +50,7 @@ export interface ShapeObject {
   groupId?: string;
   rotation?: number;
   reflected?: boolean;
+  vertices?: [number, number][];
   axisMode?: 'four-quadrant';
   id: string;
   pageId: string;
@@ -60,6 +61,12 @@ export interface ShapeObject {
     color: string;
     width: number;
     dashed?: boolean;
+    filled?: boolean;
+    round?: boolean;
+    doubleArrow?: boolean;
+    ticks?: boolean;
+    bend?: number;
+    sides?: number;
   };
   bounds: AABB;
   createdAt?: number;

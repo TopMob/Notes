@@ -44,6 +44,7 @@ export const RibbonDraw: React.FC = () => {
     setEraserSize,
     quickColors,
     updateQuickColor,
+    drawing,
     shapeType,
     setShapeType,
     shapeColor,
@@ -82,6 +83,7 @@ export const RibbonDraw: React.FC = () => {
     setEraserSize: state.setEraserSize,
     quickColors: state.quickColors,
     updateQuickColor: state.updateQuickColor,
+    drawing: state.drawing,
     shapeType: state.shapeType,
     setShapeType: state.setShapeType,
     shapeColor: state.shapeColor,
@@ -570,6 +572,7 @@ export const RibbonDraw: React.FC = () => {
             title="Фигуры (линия, стрелка, прямоугольник, эллипс, оси)"
           >
             <span style={{ display: 'inline-flex', color: shapeColor }}>
+              {['polygon','triangle','right-triangle','arc','curve','polyline'].includes(shapeType) && <PenIcon size={16}/>}
               {shapeType === 'rect' && <Square size={16} />}
               {shapeType === 'ellipse' && <Circle size={16} />}
               {shapeType === 'line' && <Minus size={16} />}
@@ -584,7 +587,8 @@ export const RibbonDraw: React.FC = () => {
             isOpen={isShapeMenuOpen}
             onClose={() => setIsShapeMenuOpen(false)}
             anchorRef={shapeBtnRef}
-            minWidth={200}
+            minWidth={266}
+            style={{maxHeight:'68dvh',overflowY:'auto',width:266}}
           >
             <button
               className={`dropdown-item ${shapeType === 'line' ? 'active' : ''}`}
@@ -641,6 +645,28 @@ export const RibbonDraw: React.FC = () => {
               <SplitSquareVertical size={15} />
               <span>Оси X/Y (4 четверти)</span>
             </button>
+
+            <div className="ink-controls">
+              {([['triangle','Треугольник'],['right-triangle','Прямоугольный △'],['polygon','Многоугольник'],
+                ['polyline','По точкам'],['arc','Дуга'],['curve','Кривая']] as const).map(([type,title])=>(
+                <button key={type} aria-pressed={shapeType===type} onClick={()=>{
+                  setShapeType(type);setActiveTool('shape');setIsShapeMenuOpen(false);
+                }}>{title}</button>
+              ))}
+              {shapeType==='polygon' && <label style={{gridColumn:'1/-1'}}>Сторон
+                <input type="number" min={3} max={24} value={drawing.sides}
+                  onChange={e=>useCanvasStore.setState({drawing:{...drawing,sides:Math.max(3,Math.min(24,Math.round(+e.target.value)))}})}/>
+              </label>}
+              {shapeType==='curve' && <label style={{gridColumn:'1/-1'}}>Изгиб
+                <input type="range" min={-2} max={2} step={.1} value={drawing.bend}
+                  onChange={e=>useCanvasStore.setState({drawing:{...drawing,bend:+e.target.value}})}/>
+              </label>}
+              {([['snapGrid','По сетке'],['snapEnds','К точкам'],['angle','Как Shift'],['dashed','Пунктир'],
+                ['filled','Заливка'],['round','Скруглить ▢'],['doubleArrow','Стрелка ↔'],['ticks','Деления осей']] as const).map(([key,title])=>(
+                  <label key={key}><input type="checkbox" checked={drawing[key]}
+                    onChange={e=>useCanvasStore.setState({drawing:{...drawing,[key]:e.target.checked}})}/>{title}</label>
+                ))}
+            </div>
 
             {/* Быстрый выбор цвета фигуры прямо в меню */}
             <div style={{ padding: '8px 12px 6px', borderTop: '1px solid var(--hairline)', marginTop: '4px' }}>

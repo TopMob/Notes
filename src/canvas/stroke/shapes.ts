@@ -1,3 +1,4 @@
+import { constructionPath, axisTicks } from './construction';
 import { shapeCenter } from './transform';
 import { ShapeObject, Point, AABB } from '../../types/canvas';
 
@@ -130,6 +131,21 @@ export function drawShapeToCanvas(ctx: CanvasRenderingContext2D, shape: ShapeObj
     ctx.setLineDash([]);
   }
 
+  const outline = constructionPath(shape);
+  if (outline) {
+    ctx.beginPath();
+    for (const [i,p] of outline.entries()) {
+      if (!i) ctx.moveTo(p.x,p.y);
+      else ctx.lineTo(p.x,p.y);
+    }
+    if (outline.length && outline[0]===outline[outline.length-1]) {
+      ctx.closePath();
+      if (style.filled) { ctx.fillStyle=style.color; ctx.fill(); }
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   switch (type) {
     case 'line': {
       ctx.beginPath();
@@ -145,31 +161,20 @@ export function drawShapeToCanvas(ctx: CanvasRenderingContext2D, shape: ShapeObj
       ctx.lineTo(end.x, end.y);
       ctx.stroke();
 
-      // Наконечник стрелки
-      const angle = Math.atan2(end.y - anchor.y, end.x - anchor.x);
       const headLength = Math.max(12, style.width * 3.5);
-      ctx.fillStyle = style.color;
-      ctx.beginPath();
-      ctx.moveTo(end.x, end.y);
-      ctx.lineTo(
-        end.x - headLength * Math.cos(angle - Math.PI / 6),
-        end.y - headLength * Math.sin(angle - Math.PI / 6)
-      );
-      ctx.lineTo(
-        end.x - headLength * Math.cos(angle + Math.PI / 6),
-        end.y - headLength * Math.sin(angle + Math.PI / 6)
-      );
-      ctx.closePath();
-      ctx.fill();
-      break;
-    }
-
-    case 'rect': {
-      const x = Math.min(anchor.x, end.x);
-      const y = Math.min(anchor.y, end.y);
-      const w = Math.abs(end.x - anchor.x);
-      const h = Math.abs(end.y - anchor.y);
-      ctx.strokeRect(x, y, w, h);
+      const head = (from: Point, tip: Point) => {
+        const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
+        ctx.fillStyle = style.color;
+        ctx.beginPath();
+        ctx.moveTo(tip.x, tip.y);
+        for (const t of [angle - Math.PI / 6,angle + Math.PI / 6]) {
+          ctx.lineTo(tip.x - headLength * Math.cos(t),tip.y - headLength * Math.sin(t));
+        }
+        ctx.closePath();
+        ctx.fill();
+      };
+      head(anchor,end);
+      if (style.doubleArrow) head(end,anchor);
       break;
     }
 
@@ -182,6 +187,7 @@ export function drawShapeToCanvas(ctx: CanvasRenderingContext2D, shape: ShapeObj
       if (rx > 0 && ry > 0) {
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        if (style.filled) { ctx.fillStyle=style.color; ctx.fill(); }
         ctx.stroke();
       }
       break;
@@ -191,6 +197,9 @@ export function drawShapeToCanvas(ctx: CanvasRenderingContext2D, shape: ShapeObj
       // Координатные оси X и Y
       const { left, right: rightX, top: topY, bottom, originX, originY } = axisGeometry(shape);
 
+      for (const [a,b] of axisTicks(shape)) {
+        ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+      }
       // Ось Y (вверх)
       ctx.beginPath();
       ctx.moveTo(originX, bottom);

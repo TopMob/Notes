@@ -2724,3 +2724,10 @@
 .ink-controls label { display:flex; align-items:center; gap:5px; }
 .ink-controls input[type=checkbox] { width:16px; }
 @media print { .ink-handles { display:none; } }
+
+.draft-layer { position:absolute; inset:0; z-index:7; touch-action:none; }
+.draft-actions { display:flex; flex-wrap:wrap; gap:4px; position:absolute; bottom:14px; left:50%; transform:translateX(-50%); width:max-content; max-width:95%; padding:6px; background:var(--bg-dropdown); border:1px solid var(--hairline); box-shadow:var(--shadow-dropdown); border-radius:12px; }
+.draft-actions button { background:transparent; color:inherit; font-size:12px; padding:6px; border:none; cursor:pointer; }
+.draft-actions button:hover { color:#995bc6; }
+.draft-actions button:disabled { opacity:.45; }
+@media print { .draft-layer {display:none;} }

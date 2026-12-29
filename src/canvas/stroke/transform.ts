@@ -27,6 +27,10 @@ export function shapePoint(shape: ShapeObject, p: Point): Point {
 export function shapeBounds(s: ShapeObject) {
   const { anchor: a, end: b } = s;
   const corners = s.type === 'line' ? [a, b] : [a, b, { ...a, y: b.y }, { ...b, y: a.y }];
+  if (s.type === 'curve') {
+    const k=(s.style.bend ?? .5)/2;
+    corners.push({...a,x:(a.x+b.x)/2-(b.y-a.y)*k,y:(a.y+b.y)/2+(b.x-a.x)*k});
+  }
   const pad = s.type === 'arrow' ? Math.max(12, s.style.width * 3.5) :
     s.type === 'axis' ? Math.max(10, s.style.width) : s.style.width;
   return Viewport.computeBounds(corners.map(p => shapePoint(s, p)), pad);
@@ -58,7 +62,8 @@ export function transformInk(items: SpatialItem[], edit: InkEdit): SpatialItem[]
     const center = shapeCenter(item), next = map(center);
     const local = (p: Point) => ({ ...p, x: next.x + (p.x - center.x) * scale, y: next.y + (p.y - center.y) * scale });
     const rotation = (item.rotation || 0) * (edit.mirror ? -1 : 1) + angle + (edit.mirror === 'y' ? Math.PI : 0);
-    const shape = { ...item, ...group, anchor: local(item.anchor), end: local(item.end), rotation,
+    const shape: ShapeObject = { ...item, ...group,
+      vertices: item.vertices?.map(([x,y])=>[x*scale,y*scale]), anchor: local(item.anchor), end: local(item.end), rotation,
       reflected: !!item.reflected !== !!edit.mirror,
       style: { ...item.style, color: edit.color ?? item.style.color, width: edit.width ?? item.style.width } };
     return { ...shape, bounds: shapeBounds(shape) };

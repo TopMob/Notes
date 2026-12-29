@@ -1,3 +1,4 @@
+import { constructionPath, axisTicks } from './construction';
 import { shapePoint } from './transform';
 import { difference, intersection } from 'polyclip-ts';
 import type { Point, Stroke, ShapeObject } from '../../types/canvas';
@@ -58,12 +59,12 @@ function contours(shape: ShapeObject): Stroke[] {
     };
   };
   const head = (tip: Point, l: Point, r: Point) => path([{ ...tip, ringStart: true }, l, r], true);
+  const closed = (points:Point[]) => style.filled && points[0]===points[points.length-1]
+    ? [path(points,true),path(points)] : [path(points)];
+  const outline = constructionPath(shape);
+  if (outline) return closed(outline);
   switch (shape.type) {
-    case 'line': return [path([a, b])];
-    case 'rect': {
-      const start = point(left, top);
-      return [path([start, point(right, top), point(right, bottom), point(left, bottom), start])];
-    }
+    case 'line': return [path([a,b])];
     case 'ellipse': {
       const rx = (right - left) / 2, ry = (bottom - top) / 2;
       if (!rx || !ry) return [];
@@ -73,20 +74,27 @@ function contours(shape: ShapeObject): Stroke[] {
         const t = i * 2 * Math.PI / count;
         return point(left + rx + rx * Math.cos(t), top + ry + ry * Math.sin(t));
       });
-      return [path([...points, points[0]])];
+      return closed([...points,points[0]]);
     }
     case 'arrow': {
       const angle = Math.atan2(b.y - a.y, b.x - a.x);
       const size = Math.max(12, style.width * 3.5);
       const wing = (t: number) => point(b.x - size * Math.cos(t), b.y - size * Math.sin(t));
-      return [path([a, b]), head(b, wing(angle - Math.PI / 6), wing(angle + Math.PI / 6))];
+      const parts=[path([a,b]),head(b,wing(angle-Math.PI/6),wing(angle+Math.PI/6))];
+      if (style.doubleArrow) {
+        const back = (t:number) => point(a.x+size*Math.cos(t),a.y+size*Math.sin(t));
+        parts.push(head(a,back(angle-Math.PI/6),back(angle+Math.PI/6)));
+      }
+      return parts;
     }
     case 'axis': return [
+      ...axisTicks(shape).map(points=>path(points)),
       path([point(x, bottom), point(x, top)]),
       head(point(x, top), point(x - 5, top + 10), point(x + 5, top + 10)),
       path([point(left, y), point(right, y)]),
       head(point(right, y), point(right - 10, y - 5), point(right - 10, y + 5)),
     ];
+    default: return [];
   }
 }
 

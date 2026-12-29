@@ -1,3 +1,4 @@
+import { initialDrawing, type DrawingOptions } from '../canvas/stroke/construction';
 import { transformInk, type InkEdit } from '../canvas/stroke/transform';
 import { create } from 'zustand';
 import {
@@ -120,6 +121,7 @@ interface CanvasState {
   markerStraight: boolean;
   markerTip: 'round' | 'flat';
   markerOpacity: number;
+  drawing: DrawingOptions;
   shapeType: ShapeType;
   shapeColor: string;
   shapeWidth: number;
@@ -535,6 +537,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     markerStraight: localStorage.getItem('notes_marker_straight') === 'true',
     markerTip: localStorage.getItem('notes_marker_tip') === 'flat' ? 'flat' : 'round',
     markerOpacity: Math.min(.9, Math.max(.1, Number(localStorage.getItem('notes_marker_opacity')) || .35)),
+    drawing: initialDrawing,
     shapeType: 'rect',
     shapeColor: '#201f1e',
     shapeWidth: 2,
@@ -1136,7 +1139,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
 
     setSelection: (strokeIds, shapeIds, textBlockIds, cuts = []) => {
       const state = get();
-      if (!cuts.length && (state.activeTool === 'cursor' || state.lassoMode === 'objects') && (strokeIds.length || shapeIds.length)) {
+      if (!cuts.length && (state.activeTool === 'cursor' || (state.activeTool === 'lasso' && state.lassoMode === 'objects')) && (strokeIds.length || shapeIds.length)) {
         const ids = new Set([...strokeIds, ...shapeIds]);
         const groups = new Set([...state.strokes, ...state.shapes].filter(s => s.groupId && ids.has(s.id)).map(s => s.groupId));
         if (groups.size) {

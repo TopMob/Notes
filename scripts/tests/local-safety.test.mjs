@@ -388,3 +388,21 @@ test('editing virtual lasso fragments changes only the selected interval',async(
   assert.equal(store.getState().strokes.filter(a=>a.color==='red').length,2);
   s.undo();assert.deepEqual(store.getState().shapes,[shape]);await s.flushSave();
 });
+
+test('construction paths share cuts, fill, grid and endpoint snapping',()=>{
+  const {constructionPath,initialDrawing,snapPoint}=loadModule('src/canvas/stroke/construction.ts');
+  for(const type of ['triangle','right-triangle','polygon','arc','curve','polyline','rect']){
+    const shape=sampleShape(type);
+    const path=constructionPath(shape);
+    const at=path[0];
+    const cut=cutItem(shape,eraserMask(at,at,2,2));
+    assert.ok(cut?.outside.length,type);
+  }
+  const rect=sampleShape('rect');rect.style.filled=true;
+  const center={x:50,y:50};
+  assert.ok(cutItem(rect,eraserMask(center,center,5,2)).outside.some(p=>p.pathMode==='fill'));
+  const opts={...initialDrawing,snapGrid:true,snapEnds:true};
+  const index={query:()=>[sampleShape('line')]};
+  assert.equal(snapPoint({x:4,y:2},opts,'grid-large',1,index).x,0);
+  assert.equal(snapPoint({x:29,y:7},opts,'grid-large',1,index).x,40);
+});

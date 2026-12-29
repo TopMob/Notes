@@ -1,3 +1,6 @@
+import { PolylineDraft } from './PolylineDraft';
+import { snapPoint, shapeStyle } from '../../canvas/stroke/construction';
+import { shapeBounds } from '../../canvas/stroke/transform';
 import { InkHandles } from './InkHandles';
 import { useShallow } from 'zustand/react/shallow';
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
@@ -50,6 +53,7 @@ export const InfiniteCanvas: React.FC = () => {
     markerOpacity,
     markerStraight,
     highlighterWidth,
+    drawing,
     shapeType,
     shapeColor,
     shapeWidth,
@@ -86,6 +90,7 @@ export const InfiniteCanvas: React.FC = () => {
     markerOpacity: state.markerOpacity,
     markerStraight: state.markerStraight,
     highlighterWidth: state.highlighterWidth,
+    drawing: state.drawing,
     shapeType: state.shapeType,
     shapeColor: state.shapeColor,
     shapeWidth: state.shapeWidth,
@@ -1160,7 +1165,7 @@ export const InfiniteCanvas: React.FC = () => {
         pressure: 0.5,
         t: Date.now(),
       };
-      shapeAnchorRef.current = pt;
+      shapeAnchorRef.current = snapPoint(pt,drawing,background,camera.zoom,spatialIndex);
       return;
     }
 
@@ -1245,6 +1250,11 @@ export const InfiniteCanvas: React.FC = () => {
     const points = straight.current ? [raw[0], raw[raw.length - 1]] :
       smoothPen(raw, useCanvasStore.getState().smoothing, camera.zoom);
     return { points, pathMode: 'polyline', pressureStrength: penPressure.current };
+  };
+
+  const shapeEnd = (a:Point, pos:{x:number;y:number}, shift:boolean) => {
+    const p = snapPoint({...pos,pressure:.5,t:0},drawing,background,camera.zoom,spatialIndex);
+    return shift || drawing.angle ? snapShapeEndPoint(a,p,shapeType) : p;
   };
 
   const handleSinglePointerMove = (e: React.PointerEvent) => {
@@ -1419,10 +1429,7 @@ export const InfiniteCanvas: React.FC = () => {
             ctx.clearRect(0, 0, activeCanvas.width, activeCanvas.height);
             Viewport.applyTransform(ctx, camera, viewportSize, dpr);
 
-            const endPt = e.shiftKey
-              ? snapShapeEndPoint(shapeAnchorRef.current, { ...worldPos, pressure: 0.5, t: 0 }, shapeType)
-              : { ...worldPos, pressure: 0.5, t: 0 };
-
+            const endPt = shapeEnd(shapeAnchorRef.current,worldPos,e.shiftKey);
             const tempShape: ShapeObject = {
               id: 'temp-shape',
               pageId: currentPageId || '',
@@ -1430,7 +1437,7 @@ export const InfiniteCanvas: React.FC = () => {
               ...(shapeType === 'axis' ? { axisMode: 'four-quadrant' as const } : {}),
               anchor: shapeAnchorRef.current,
               end: endPt,
-              style: { color: shapeColor, width: shapeWidth },
+              style: shapeStyle(drawing,shapeColor,shapeWidth),
               bounds: computeShapeBounds(shapeAnchorRef.current, endPt, shapeWidth),
             };
 
@@ -1586,10 +1593,7 @@ export const InfiniteCanvas: React.FC = () => {
       const screenPos = { x: e.clientX - (rect?.left || 0), y: e.clientY - (rect?.top || 0) };
       const worldPos = Viewport.screenToWorld(screenPos, camera, viewportSize);
 
-      const endPt = e.shiftKey
-        ? snapShapeEndPoint(shapeAnchorRef.current, { ...worldPos, pressure: 0.5, t: 0 }, shapeType)
-        : { ...worldPos, pressure: 0.5, t: 0 };
-
+      const endPt = shapeEnd(shapeAnchorRef.current,worldPos,e.shiftKey);
       const now = Date.now();
       const newShape: ShapeObject = {
         id: `shape-${now}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1598,11 +1602,12 @@ export const InfiniteCanvas: React.FC = () => {
         ...(shapeType === 'axis' ? { axisMode: 'four-quadrant' as const } : {}),
         anchor: shapeAnchorRef.current,
         end: endPt,
-        style: { color: shapeColor, width: shapeWidth },
+        style: shapeStyle(drawing,shapeColor,shapeWidth),
         bounds: computeShapeBounds(shapeAnchorRef.current, endPt, shapeWidth),
         createdAt: now,
       };
 
+      newShape.bounds = shapeBounds(newShape);
       addShape(newShape);
       shapeAnchorRef.current = null;
 
@@ -1934,6 +1939,7 @@ export const InfiniteCanvas: React.FC = () => {
 
       {/* Слой 5: DOM-оверлей для текстовых контейнеров с KaTeX */}
       <TextOverlay camera={camera} viewportSize={viewportSize} />
+      {activeTool==='shape' && shapeType==='polyline' && <PolylineDraft key={currentPageId} size={viewportSize}/>}
       {selectionBounds && !selectedTextBlockIds.length && (activeTool === 'cursor' || activeTool === 'lasso') &&
         <InkHandles bounds={selectionBounds} camera={camera} size={viewportSize} />}
     </div>
