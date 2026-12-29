@@ -2713,3 +2713,14 @@
   .app-container > :not(.app-main-layout), .app-main-layout > aside,
   .canvas-selection, .text-block-handle, .text-block-resize-handle { display: none !important; }
 }
+
+.ink-handles { position:absolute; z-index:6; pointer-events:none; border:1px dashed #8b45b1; }
+.ink-handles button { display:grid; place-items:center; position:absolute; transform:translate(-50%,-50%); pointer-events:auto; touch-action:none; width:12px; height:12px; padding:0; border-radius:50%; border:1.5px solid #7719aa; background:white; color:#7719aa; }
+.ink-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; width:246px; padding:4px; font-size:12px; max-height:60dvh; overflow-y:auto; }
+.ink-controls button,.ink-controls input,.ink-controls select { color:inherit; font:inherit; border:1px solid var(--hairline); background:var(--bg-dropdown); border-radius:6px; min-height:32px; width:100%; min-width:0; padding:3px; }
+.ink-controls button { cursor:pointer; }
+.ink-controls button:hover,.ink-controls button[aria-pressed=true] { background:rgba(147,88,209,.17); }
+.ink-controls button:disabled { opacity:.45; cursor:default; }
+.ink-controls label { display:flex; align-items:center; gap:5px; }
+.ink-controls input[type=checkbox] { width:16px; }
+@media print { .ink-handles { display:none; } }

@@ -1,3 +1,4 @@
+import { shapePoint } from './transform';
 import { difference, intersection } from 'polyclip-ts';
 import type { Point, Stroke, ShapeObject } from '../../types/canvas';
 import type { SpatialItem } from '../engine/SpatialIndex';
@@ -45,13 +46,17 @@ const point = (x: number, y: number): Point => ({ x, y, t: 0, pressure: .5 });
 function contours(shape: ShapeObject): Stroke[] {
   const { anchor: a, end: b, style } = shape;
   const { left, right, top, bottom, originX: x, originY: y } = axisGeometry(shape);
-  const path = (points: Point[], filled = false): Stroke => ({
+  const path = (raw: Point[], filled = false): Stroke => {
+    const points = raw.map(p => shapePoint(shape, p));
+    if (raw[0] === raw[raw.length - 1]) points[points.length - 1] = points[0];
+    return {
     id: '', pageId: shape.pageId, tool: 'pen', points, color: style.color,
     baseWidth: style.width, opacity: 1, blendMode: 'source-over',
     pathMode: filled ? 'fill' : 'polyline',
     ...(style.dashed && !filled ? { dashOffset: 0 } : {}),
     bounds: Viewport.computeBounds(points, style.width), createdAt: itemTime(shape),
-  });
+    };
+  };
   const head = (tip: Point, l: Point, r: Point) => path([{ ...tip, ringStart: true }, l, r], true);
   switch (shape.type) {
     case 'line': return [path([a, b])];

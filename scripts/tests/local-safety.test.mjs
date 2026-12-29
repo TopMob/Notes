@@ -284,7 +284,7 @@ const { eraserMask, cutItem } = loadModule('src/canvas/stroke/eraser.ts');
 const sampleShape = type => ({
   type, id:'shape', pageId:'p', style:{color:'red',width:2}, createdAt:17,
   anchor:{x:0,y:0,t:0,pressure:.5}, end:{x:100,y:['line','arrow'].includes(type)?0:100,t:1,pressure:.5},
-  bounds:{minX:-2,minY:-2,maxX:102,maxY:102},
+  bounds:{minX:-2,minY:-2,maxX:102,maxY:['line','arrow'].includes(type)?2:102},
 });
 
 test('partial erasing preserves all five shape outlines and filled arrow tips',()=>{
@@ -361,4 +361,30 @@ test('mixed lasso is non-destructive until move, saves the split, undoes text po
   assert.equal(store.getState().textBlocks[0].y,40);
   assert.equal(store.getState().strokes.length,3);
   await state.flushAllSaves();
+});
+
+test('rotated and reflected shapes stay editable, erasable and undoable',async()=>{
+  const store=canvas(async()=>{}), s=store.getState(), shape=sampleShape('line');
+  s.addShape(shape);s.setSelection([],['shape'],[]);
+  s.editSelection({angle:Math.PI/2,scale:2});
+  const rotated=store.getState().shapes[0];
+  assert.ok(rotated.bounds.minY<=-100 && rotated.bounds.maxY>=100);
+  const pos={x:50,y:80};
+  assert.ok(cutItem(rotated,eraserMask(pos,pos,5,2)));
+  s.editSelection({mirror:'x'});s.undo();assert.deepEqual(store.getState().shapes,[rotated]);
+  s.setSelection([],['shape'],[]);s.editSelection('copy');s.editSelection('paste');
+  assert.equal(store.getState().shapes.length,2);
+  s.undo();s.undo();assert.deepEqual(store.getState().shapes,[shape]);
+  await s.flushSave();
+});
+test('editing virtual lasso fragments changes only the selected interval',async()=>{
+  const {lassoMask}=loadModule('src/canvas/stroke/eraser.ts');
+  const store=canvas(async()=>{}),s=store.getState(),shape=sampleShape('line');
+  s.addShape(shape);
+  const cut=cutItem(shape,lassoMask([{x:20,y:-10},{x:80,y:-10},{x:80,y:10},{x:20,y:10}]));
+  s.setSelection(cut.inside.map(a=>a.id),[],[],[cut]);
+  s.editSelection({color:'blue',width:7});
+  assert.equal(store.getState().strokes.filter(a=>a.color==='blue' && a.baseWidth===7).length,1);
+  assert.equal(store.getState().strokes.filter(a=>a.color==='red').length,2);
+  s.undo();assert.deepEqual(store.getState().shapes,[shape]);await s.flushSave();
 });

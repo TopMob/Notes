@@ -1,3 +1,4 @@
+import { transformInk, type InkEdit } from '../canvas/stroke/transform';
 import { create } from 'zustand';
 import {
   ToolType,
@@ -201,6 +202,8 @@ interface CanvasState {
   setTextViewportWidth: (pixels: number) => void;
 
   selectionCuts: Cut[];
+  inkClipboard: SpatialItem[];
+  editSelection: (edit: InkEdit | 'copy' | 'paste' | 'duplicate') => void;
   lassoMode: 'partial' | 'objects' | 'rectangle';
   setSelection: (strokeIds: string[], shapeIds: string[], textBlockIds: string[], cuts?: Cut[]) => void;
   clearSelection: () => void;
@@ -552,6 +555,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
 
     selectionCuts: [],
     lassoMode: 'partial',
+    inkClipboard: [],
     selectedStrokeIds: [],
     selectedShapeIds: [],
     selectedTextBlockIds: [],
@@ -631,6 +635,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
 
       set({
         currentPageId: pageId,
+        inkClipboard: [],
         strokes,
         shapes,
         textBlocks,
@@ -1081,8 +1086,59 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       if (current) textCommand(id, current, null, 'Удалить текстовый блок');
     },
 
+    editSelection: edit => {
+      const state = get();
+      if (!state.currentPageId || (edit !== 'paste' && state.selectedTextBlockIds.length)) return;
+      const ids = new Set([...state.selectedStrokeIds, ...state.selectedShapeIds]);
+      const whole: SpatialItem[] = [...state.strokes, ...state.shapes].filter(s => ids.has(s.id));
+      const cuts = state.selectionCuts;
+      const items = edit === 'paste' ? state.inkClipboard : [...whole, ...cuts.flatMap(cut => cut.inside)];
+      if (!items.length) return;
+      if (edit === 'copy') {
+        set({ inkClipboard: items });
+        return;
+      }
+      const copy = edit === 'paste' || edit === 'duplicate';
+      const removed = copy ? [] : [...whole, ...cuts.map(cut => cut.source)];
+      const result = transformInk(items, copy ? { offset: 20 / state.camera.zoom } : edit);
+      if (copy) {
+        const groups = new Map<string, string>();
+        for (const item of result) {
+          item.id = ('points' in item ? 'stroke-' : 'shape-') + crypto.randomUUID();
+          item.createdAt = Date.now();
+          if (item.groupId) {
+            if (!groups.has(item.groupId)) groups.set(item.groupId, crypto.randomUUID());
+            item.groupId = groups.get(item.groupId);
+          }
+        }
+      }
+      const added = copy ? result : [...result, ...cuts.flatMap(cut => cut.outside)];
+      const strokeIds = result.filter(s => 'points' in s).map(s => s.id);
+      const shapeIds = result.filter(s => 'type' in s).map(s => s.id);
+      globalCommandStack.execute({
+        description: copy ? 'Копирование рисунка' : 'Изменение выделения',
+        execute: () => {
+          replaceInk(removed, added);
+          get().setSelection(strokeIds, shapeIds, []);
+        },
+        undo: () => {
+          replaceInk(added, removed);
+          get().clearSelection();
+        },
+      });
+    },
+
     setSelection: (strokeIds, shapeIds, textBlockIds, cuts = []) => {
       const state = get();
+      if (!cuts.length && (state.activeTool === 'cursor' || state.lassoMode === 'objects') && (strokeIds.length || shapeIds.length)) {
+        const ids = new Set([...strokeIds, ...shapeIds]);
+        const groups = new Set([...state.strokes, ...state.shapes].filter(s => s.groupId && ids.has(s.id)).map(s => s.groupId));
+        if (groups.size) {
+          const included = (s: SpatialItem) => ids.has(s.id) || (!!s.groupId && groups.has(s.groupId));
+          strokeIds = state.strokes.filter(included).map(s => s.id);
+          shapeIds = state.shapes.filter(included).map(s => s.id);
+        }
+      }
       const same = (a: string[], b: string[]) => a.length === b.length && a.every((id, index) => id === b[index]);
       if (!cuts.length && !state.selectionCuts.length && same(state.selectedStrokeIds, strokeIds) && same(state.selectedShapeIds, shapeIds) && same(state.selectedTextBlockIds, textBlockIds)) return;
       set({

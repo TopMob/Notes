@@ -1,3 +1,4 @@
+import { InkHandles } from './InkHandles';
 import { useShallow } from 'zustand/react/shallow';
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { FrameTask } from '../../canvas/engine/FrameTask';
@@ -269,6 +270,15 @@ export const InfiniteCanvas: React.FC = () => {
         if (containerRef.current) containerRef.current.style.cursor = 'grab';
       }
 
+      const state = useCanvasStore.getState();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && ['cursor', 'lasso'].includes(state.activeTool) &&
+          !state.selectedTextBlockIds.length && (state.selectedStrokeIds.length || state.selectedShapeIds.length) &&
+          (e.code === 'KeyC' || e.code === 'KeyD')) {
+        e.preventDefault();
+        state.editSelection(e.code === 'KeyC' ? 'copy' : 'duplicate');
+        return;
+      }
+
       if (action === 'undo') {
         e.preventDefault();
         globalCommandStack.undo();
@@ -403,6 +413,12 @@ export const InfiniteCanvas: React.FC = () => {
         e.preventDefault();
         e.stopPropagation();
         await handleInsertImageAtPositionRef.current?.(imageFile);
+      } else {
+        const state = useCanvasStore.getState();
+        if (state.inkClipboard.length && ['cursor', 'lasso'].includes(state.activeTool)) {
+          e.preventDefault();
+          state.editSelection('paste');
+        }
       }
     };
 
@@ -619,8 +635,7 @@ export const InfiniteCanvas: React.FC = () => {
     }
 
     // 2. Рамка выделения (для фигур или смешанных элементов, не захламляя одиночные линии)
-    const hasNonStrokeSelection = selectedShapeIds.length > 0 || selectedTextBlockIds.length > 0;
-    if (hasNonStrokeSelection) {
+    if (selectedTextBlockIds.length > 0) {
       const bounds = computeSelectionBounds();
       if (bounds) {
         const { minX, minY, maxX, maxY } = bounds;
@@ -631,21 +646,6 @@ export const InfiniteCanvas: React.FC = () => {
         ctx.setLineDash([5 / camera.zoom, 5 / camera.zoom]);
         ctx.strokeRect(minX - pad, minY - pad, maxX - minX + pad * 2, maxY - minY + pad * 2);
 
-        // Ручки по углам
-        const handleSize = 7 / camera.zoom;
-        ctx.fillStyle = '#ffffff';
-        ctx.strokeStyle = '#7719aa';
-        ctx.setLineDash([]);
-        const corners = [
-          [minX - pad, minY - pad],
-          [maxX + pad, minY - pad],
-          [minX - pad, maxY + pad],
-          [maxX + pad, maxY + pad],
-        ];
-        for (const [cx, cy] of corners) {
-          ctx.fillRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
-          ctx.strokeRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
-        }
         ctx.restore();
       }
     }
@@ -1926,6 +1926,8 @@ export const InfiniteCanvas: React.FC = () => {
 
       {/* Слой 5: DOM-оверлей для текстовых контейнеров с KaTeX */}
       <TextOverlay camera={camera} viewportSize={viewportSize} />
+      {selectionBounds && !selectedTextBlockIds.length && (activeTool === 'cursor' || activeTool === 'lasso') &&
+        <InkHandles bounds={selectionBounds} camera={camera} size={viewportSize} />}
     </div>
   );
 };

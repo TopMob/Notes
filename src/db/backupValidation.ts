@@ -26,6 +26,8 @@ export function validateLegacyBackup(value: unknown): ValidatedLegacyBackup {
       if (table === 'pages' && (!record.camera || ![record.camera.x, record.camera.y, record.camera.zoom].every(Number.isFinite) || record.camera.zoom <= 0 || !['plain', 'ruled', 'grid-small', 'grid-large'].includes(record.background) || record.slugAliases !== undefined && (!Array.isArray(record.slugAliases) || !record.slugAliases.every((alias: unknown) => typeof alias === 'string')))) return fail();
       if (table === 'textBlocks' && (typeof record.contentHTML !== 'string' || ![record.x, record.y, record.width].every(Number.isFinite) || record.width <= 0)) return fail();
       if (table === 'strokes' && (!Array.isArray(record.points) || !record.points.every((p: Record<string, unknown>) => p && [p.x, p.y].every(Number.isFinite)) || typeof record.color !== 'string')) return fail();
+      if (table === 'shapes' && (record.rotation !== undefined && !Number.isFinite(record.rotation) ||
+        record.reflected !== undefined && typeof record.reflected !== 'boolean')) return fail();
       if (table === 'shapes' && (!['line', 'arrow', 'rect', 'ellipse', 'axis'].includes(record.type) || !record.anchor || !record.end || ![record.anchor.x, record.anchor.y, record.end.x, record.end.y].every(Number.isFinite))) return fail();
       if (['strokes', 'shapes'].includes(table) && (!record.bounds || ![record.bounds.minX, record.bounds.minY, record.bounds.maxX, record.bounds.maxY].every(Number.isFinite))) return fail();
       if (table === 'strokes' && (!Number.isFinite(record.baseWidth) || record.baseWidth <= 0 || !Number.isFinite(record.opacity) || !['pen', 'highlighter'].includes(record.tool))) return fail();

@@ -28,6 +28,7 @@ export type ToolType =
 export type ShapeType = 'line' | 'arrow' | 'rect' | 'ellipse' | 'axis';
 
 export interface Stroke {
+  groupId?: string;
   // Legacy ink without a path mode keeps its perfect-freehand rendering.
   pathMode?: 'polyline' | 'fill';
   dashOffset?: number;
@@ -45,6 +46,9 @@ export interface Stroke {
 }
 
 export interface ShapeObject {
+  groupId?: string;
+  rotation?: number;
+  reflected?: boolean;
   axisMode?: 'four-quadrant';
   id: string;
   pageId: string;

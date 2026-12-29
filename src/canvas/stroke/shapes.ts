@@ -1,3 +1,4 @@
+import { shapeCenter } from './transform';
 import { ShapeObject, Point, AABB } from '../../types/canvas';
 
 export function computeShapeBounds(anchor: Point, end: Point, strokeWidth = 2): AABB {
@@ -111,6 +112,13 @@ export function snapShapeEndPoint(anchor: Point, current: Point, type: ShapeObje
 export function drawShapeToCanvas(ctx: CanvasRenderingContext2D, shape: ShapeObject): void {
   const { anchor, end, type, style } = shape;
   ctx.save();
+  if (shape.rotation || shape.reflected) {
+    const { x, y } = shapeCenter(shape);
+    ctx.translate(x, y);
+    ctx.rotate(shape.rotation || 0);
+    if (shape.reflected) ctx.scale(-1, 1);
+    ctx.translate(-x, -y);
+  }
   ctx.strokeStyle = style.color;
   ctx.lineWidth = style.width;
   ctx.lineCap = 'round';

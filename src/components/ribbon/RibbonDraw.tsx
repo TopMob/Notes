@@ -1,3 +1,4 @@
+import { InkSelectionMenu } from './InkSelectionMenu';
 import { useShallow } from 'zustand/react/shallow';
 import React, { useState, useRef, useEffect } from 'react';
 import {
@@ -212,6 +213,8 @@ export const RibbonDraw: React.FC = () => {
             ))}
           </RibbonDropdown>
         </div>
+
+        {(activeTool === 'cursor' || activeTool === 'lasso') && !selectedTextBlockIds.length && <InkSelectionMenu />}
 
         {/* Кнопка "Палец" нужна только на сенсорных экранах (планшеты/телефоны со стилусом) */}
         {isTouchDevice && (
