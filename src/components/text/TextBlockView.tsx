@@ -124,7 +124,7 @@ export const TextBlockView = React.memo(function TextBlockView({
     return () => { active = false; };
   }, [block.id, block.contentHTML]);
 
-  const exportingImages = useUiStore(state => state.isExportOpen && block.contentHTML.includes('data-asset-id'));
+  const exportingImages = useUiStore(state => state.renderingPage && block.contentHTML.includes('data-asset-id'));
   useEffect(() => {
     if (!contentRef.current || !block.contentHTML.includes('data-asset-id')) return;
     let active = false;

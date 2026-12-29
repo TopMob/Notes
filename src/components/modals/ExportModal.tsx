@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import React, { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { CLERK_PUBLISHABLE_KEY } from '../../config/clerk';
 import { exportFullBackup, importFullBackup } from '../../db/storage';
 import { assetManager } from '../../services/assets/assetManager';
@@ -54,6 +55,7 @@ export const ExportModal: React.FC = () => {
     const releases: (() => void)[] = [];
     const offscreen = document.createElement('canvas');
     try {
+      flushSync(() => useUiStore.setState({ renderingPage: true }));
       const { planPngTiles, planPrintTiles, printPages, canvasPng, zipFiles } = await import('../../utils/pngExport');
       for (const tb of textBlocks) {
         const template = document.createElement('template'); template.innerHTML = tb.contentHTML;
@@ -275,6 +277,7 @@ export const ExportModal: React.FC = () => {
     } finally {
       offscreen.width = 0; offscreen.height = 0;
       releases.forEach(release => release());
+      useUiStore.setState({ renderingPage: false });
       setIsExporting(false);
     }
   };

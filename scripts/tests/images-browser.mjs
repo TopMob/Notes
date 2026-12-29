@@ -89,7 +89,14 @@ try {
   await page.waitForFunction(()=>!img.hasAttribute('src'));
   assert.equal(await page.evaluate(()=>img.offsetHeight),height);
   await page.evaluate(()=>ui.getState().setExportOpen(true));
-  await page.waitForFunction(()=>img.naturalWidth===1600);
+  await page.locator('.export-modal').waitFor();
+  assert.equal(await page.evaluate(()=>img.hasAttribute('src')),false);
+  await page.evaluate(()=>img.addEventListener('load',()=>{ window.decoded = img.naturalWidth; },{once:true}));
+  const download = page.waitForEvent('download');
+  await page.getByText('Экспорт в PNG',{exact:true}).click();
+  await download;
+  assert.equal(await page.evaluate(()=>window.decoded),1600);
+  await page.waitForFunction(()=>!img.hasAttribute('src'));
   assert.deepEqual(errors,[]);
   console.log('Offscreen release, dimensions and export hydration passed');
 } finally {

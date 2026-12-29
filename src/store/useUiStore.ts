@@ -12,6 +12,7 @@ interface UiState {
   isZenMode: boolean;
   isSearchOpen: boolean;
   isExportOpen: boolean;
+  renderingPage: boolean;
   isSettingsOpen: boolean;
   isCloudSettingsOpen: boolean;
   isTrashOpen: boolean;
@@ -44,6 +45,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   isZenMode: false,
   isSearchOpen: false,
   isExportOpen: false,
+  renderingPage: false,
   isSettingsOpen: false,
   isCloudSettingsOpen: false,
   isTrashOpen: false,

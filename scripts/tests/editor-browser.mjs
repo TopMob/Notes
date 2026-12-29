@@ -100,8 +100,11 @@ try {
   assert.equal(await first.innerText(),'Text 0 AB');
   await first.blur();
   await page.evaluate(() => window.ui.getState().setExportOpen(true));
+  await page.locator('.export-modal').waitFor();
+  assert.ok(await text.count() < 30);
+  await page.evaluate(() => window.ui.setState({renderingPage:true}));
   await page.waitForFunction(() => document.querySelectorAll('.text-block-content').length === 601);
-  await page.evaluate(() => window.ui.getState().setExportOpen(false));
+  await page.evaluate(() => window.ui.setState({renderingPage:false,isExportOpen:false}));
   await page.waitForFunction(() => document.querySelectorAll('.text-block-content').length < 30);
   await page.evaluate(async () => {
     await window.store.getState().flushAllSaves();

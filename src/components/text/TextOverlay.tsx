@@ -69,7 +69,7 @@ const TextBlocks = React.memo(function TextBlocks({ left, top, right, bottom }: 
     selectedTextBlockIds: state.selectedTextBlockIds,
     textBlockHeights: state.textBlockHeights,
   })));
-  const exporting = useUiStore(state => state.isExportOpen);
+  const exporting = useUiStore(state => state.renderingPage);
   const [focused, setFocused] = React.useState<string | undefined>();
   const observer = React.useMemo(() => typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
     const heights = new Map<string, number>();
