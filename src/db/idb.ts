@@ -1,4 +1,5 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
+import { guestKey, scopedKey } from '../services/sync/outboxContext';
 import { Notebook, Section, Page } from '../types/notebook';
 import { Stroke, ShapeObject } from '../types/canvas';
 import { TextBlock } from '../types/textblock';
@@ -60,9 +61,8 @@ const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<OneNoteDB>> | null = null;
 
-export function getDB(): Promise<IDBPDatabase<OneNoteDB>> {
-  if (!dbPromise) {
-    const opening = openDB<OneNoteDB>(DB_NAME, DB_VERSION, {
+function openNotes(name: string) {
+    const opening = openDB<OneNoteDB>(name, DB_VERSION, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('syncOutbox')) db.createObjectStore('syncOutbox', { keyPath: 'key' });
         // Notebooks
@@ -111,10 +111,22 @@ export function getDB(): Promise<IDBPDatabase<OneNoteDB>> {
       },
       blocking(_currentVersion, _blockedVersion, event) {
         (event.target as IDBDatabase).close();
-        dbPromise = null;
+        if (dbPromise === opening) dbPromise = null;
       },
-      terminated() { dbPromise = null; },
+      terminated() { if (dbPromise === opening) dbPromise = null; },
     });
+    return opening;
+}
+
+export async function openGuest() {
+  const name = guestKey(DB_NAME);
+  if (name === scopedKey(DB_NAME)) throw new Error('Войдите в аккаунт для копирования гостевых записей.');
+  return openNotes(name);
+}
+
+export function getDB(): Promise<IDBPDatabase<OneNoteDB>> {
+  if (!dbPromise) {
+    const opening = openNotes(scopedKey(DB_NAME));
     dbPromise = opening;
     void opening.catch(() => { if (dbPromise === opening) dbPromise = null; });
   }

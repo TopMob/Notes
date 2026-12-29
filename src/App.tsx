@@ -15,11 +15,12 @@ import { CreateSectionModal } from './components/modals/CreateSectionModal';
 import { ConfirmDeleteModal } from './components/modals/ConfirmDeleteModal';
 import { TrashModal } from './components/modals/TrashModal';
 import './styles/app.css';
-import { useCanvasStore } from './store/useCanvasStore';
+import './styles/mobile.css';
+import { finishPageInteraction, useCanvasStore } from './store/useCanvasStore';
 import { CLERK_PUBLISHABLE_KEY } from './config/clerk';
 
 export const App: React.FC = () => {
-  const { init, isLoading, loadError } = useNotebookStore();
+  const { init, isLoading, replacingStarter, loadError } = useNotebookStore();
   const { isZenMode, toggleZenMode, theme } = useUiStore();
   const canvasPageId = useCanvasStore(state => state.currentPageId);
 
@@ -28,10 +29,13 @@ export const App: React.FC = () => {
   }, [init]);
 
   useEffect(() => {
-    const save = () => { void useCanvasStore.getState().flushAllSaves().catch(() => {}); };
+    const save = () => {
+      finishPageInteraction();
+      void useCanvasStore.getState().flushAllSaves().catch(() => {});
+    };
     const hidden = () => { if (document.visibilityState === 'hidden') save(); };
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (useCanvasStore.getState().saveStatus !== 'saved') {
+      if (useCanvasStore.getState().saveStatus !== 'saved' || useCanvasStore.getState().getUnsavedPageIds().length) {
         save();
         event.preventDefault();
         event.returnValue = '';
@@ -76,10 +80,17 @@ export const App: React.FC = () => {
           <div className="onenote-logo">
             <span>N</span>
           </div>
-          <p>Загрузка OneNote...</p>
+          <p>Открываем Notes…</p>
         </div>
       </div>
     );
+  }
+
+  if (replacingStarter) {
+    return <div className="app-container">
+      <Header />
+      <div className="app-loading-screen" role="status">Открываем облачный блокнот…</div>
+    </div>;
   }
 
   return (

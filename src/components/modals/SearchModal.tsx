@@ -1,38 +1,21 @@
-import { useShallow } from 'zustand/react/shallow';
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X, ArrowRight } from 'lucide-react';
 import { useUiStore } from '../../store/useUiStore';
 import { useNotebookStore } from '../../store/useNotebookStore';
 import { useCanvasStore } from '../../store/useCanvasStore';
-import { getDB } from '../../db/idb';
-
-interface SearchResult {
-  pageId: string;
-  pageTitle: string;
-  sectionTitle: string;
-  blockText: string;
-  x: number;
-  y: number;
-}
+import { loadSearchIndex, SEARCH_PAGE_SIZE, searchNotes, type SearchIndex } from '../../db/searchIndex';
+import './navigation.css';
 
 export const SearchModal: React.FC = () => {
-  const { isSearchOpen, setSearchOpen } = useUiStore();
-  const { navigateToPage } = useNotebookStore();
-  const { setCamera } = useCanvasStore(useShallow(state => ({
-    setCamera: state.setCamera,
-  })));
-
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
+  const isSearchOpen = useUiStore(s => s.isSearchOpen);
+  const setSearchOpen = useUiStore(s => s.setSearchOpen);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyK' || e.key.toLowerCase() === 'k')) {
         e.preventDefault();
-        setSearchOpen(!isSearchOpen);
-      }
-      if (e.key === 'Escape' && isSearchOpen) {
+        if (!e.repeat) setSearchOpen(!isSearchOpen);
+      } else if (e.key === 'Escape' && isSearchOpen) {
         setSearchOpen(false);
       }
     };
@@ -40,118 +23,126 @@ export const SearchModal: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isSearchOpen, setSearchOpen]);
 
+  return isSearchOpen ? <SearchDialog close={() => setSearchOpen(false)} /> : null;
+};
+
+function SearchDialog({ close }: { close: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState('');
+  const [index, setIndex] = useState<SearchIndex | null>(null);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState(0);
+  const [offset, setOffset] = useState(0);
+  // A background pull replaces the page list, even if it updated a different notebook.
+  const pages = useNotebookStore(s => s.pages);
+
   useEffect(() => {
-    if (!query.trim()) {
-      setResults([]);
+    const controller = new AbortController();
+    setIndex(null);
+    setError('');
+    setSelected(0);
+    setOffset(0);
+    void useCanvasStore.getState().flushAllSaves()
+      .then(() => loadSearchIndex(controller.signal))
+      .then(snapshot => { if (!controller.signal.aborted) setIndex(snapshot); })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Не удалось открыть поиск. Проверьте сохранение заметок и попробуйте ещё раз.');
+      });
+    return () => controller.abort();
+  }, [pages]);
+
+  const { results, total } = useMemo(() => searchNotes(index, query, offset), [index, query, offset]);
+
+  const goTo = async (position: number) => {
+    const result = results[position];
+    if (!result) return;
+    if (!await useNotebookStore.getState().navigateToPage(result.location.pageId)) {
+      setError('Не удалось открыть страницу. Проверьте сохранение заметок и корзину.');
       return;
     }
+    const canvas = useCanvasStore.getState();
+    if (result.blockId && canvas.currentPageId === result.location.pageId) {
+      const current = canvas.textBlocks.find(block => block.id === result.blockId);
+      if (current) canvas.setCamera({ x: current.x + 100, y: current.y + 50, zoom: 1 });
+    }
+    close();
+  };
 
-    const search = async () => {
-      setIsSearching(true);
-      const db = await getDB();
-      const [allTextBlocks, allPages, allSections] = await Promise.all([
-        db.getAll('textBlocks'),
-        db.getAll('pages'),
-        db.getAll('sections'),
-      ]);
-      const q = query.toLowerCase();
+  const showPage = (start: number) => {
+    setSelected(0);
+    setOffset(start);
+    if (list.current) list.current.scrollTop = 0;
+    input.current?.focus();
+  };
 
-      const pageMap = new Map(allPages.map((p) => [p.id, p]));
-      const secMap = new Map(allSections.map((s) => [s.id, s]));
+  const changeQuery = (text: string) => {
+    setQuery(text);
+    if (index) setError('');
+    showPage(0);
+  };
 
-      const matches: SearchResult[] = [];
-
-      for (const tb of allTextBlocks) {
-        // Strip HTML
-        const temp = document.createElement('div');
-        temp.innerHTML = tb.contentHTML;
-        const text = temp.innerText || '';
-
-        if (text.toLowerCase().includes(q)) {
-          const pg = pageMap.get(tb.pageId);
-          const sec = pg ? secMap.get(pg.sectionId) : null;
-
-          matches.push({
-            pageId: tb.pageId,
-            pageTitle: pg?.title || 'Страница',
-            sectionTitle: sec?.title || 'Раздел',
-            blockText: text.slice(0, 140),
-            x: tb.x,
-            y: tb.y,
-          });
-        }
-      }
-
-      setResults(matches);
-      setIsSearching(false);
-    };
-
-    const timer = setTimeout(search, 200);
-    return () => clearTimeout(timer);
-  }, [query]);
-
-  if (!isSearchOpen) return null;
-
-  const handleSelectResult = async (res: SearchResult) => {
-    await navigateToPage(res.pageId);
-    setCamera({
-      x: res.x + 100,
-      y: res.y + 50,
-      zoom: 1.0,
-    });
-    setSearchOpen(false);
+  const handleKeys = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || !results.length) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void goTo(selected);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = Math.max(0, Math.min(results.length - 1, selected + (e.key === 'ArrowDown' ? 1 : -1)));
+      setSelected(next);
+      list.current?.querySelector(`#note-hit-${next}`)?.scrollIntoView({ block: 'nearest' });
+    }
   };
 
   return (
-    <div className="modal-backdrop" onClick={() => setSearchOpen(false)}>
-      <div className="modal-content search-modal" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" onClick={close}>
+      <div className="modal-content search-modal" role="dialog" aria-modal="true" aria-label="Поиск заметок" onClick={e => e.stopPropagation()}>
         <div className="search-input-row">
           <Search size={18} className="search-modal-icon" />
-          <input
-            type="text"
-            className="search-modal-input"
-            placeholder="Поиск по всем разделам и страницам..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoFocus
+          <input ref={input} type="text" className="search-modal-input" autoFocus
+            placeholder="Поиск по названию и тексту"
+            aria-label="Поиск по названию и тексту" role="combobox" aria-controls="note-matches"
+            aria-expanded={!!results.length} aria-activedescendant={results.length ? `note-hit-${selected}` : undefined}
+            value={query} onChange={e => changeQuery(e.target.value)} onKeyDown={handleKeys}
           />
           {query && (
-            <button className="search-clear-btn" onClick={() => setQuery('')}>
+            <button className="search-clear-btn" aria-label="Очистить запрос" onClick={() => changeQuery('')}>
               <X size={16} />
             </button>
           )}
-          <button className="modal-close-btn" onClick={() => setSearchOpen(false)}>
+          <button className="modal-close-btn" aria-label="Закрыть поиск" onClick={close}>
             <kbd>ESC</kbd>
           </button>
         </div>
 
-        <div className="search-results-list">
-          {isSearching && <div className="search-loading">Поиск...</div>}
+        {error ? <div className="search-empty" role="alert">{error}</div>
+          : !query.trim() ? <div className="search-empty">Ctrl+K — поиск по блокнотам, разделам, страницам и тексту.</div>
+          : !index ? <div className="search-loading" role="status">Поиск…</div>
+          : !total && <div className="search-empty" role="status">Ничего не найдено по запросу «{query.trim()}»</div>}
 
-          {!isSearching && query && results.length === 0 && (
-            <div className="search-empty">Ничего не найдено по запросу «{query}»</div>
-          )}
-
-          {!isSearching &&
-            results.map((res, idx) => (
-              <div
-                key={idx}
-                className="search-result-item"
-                onClick={() => handleSelectResult(res)}
-              >
-                <div className="result-header">
-                  <span className="result-section">{res.sectionTitle}</span>
-                  <span className="result-divider">/</span>
-                  <span className="result-page">{res.pageTitle}</span>
-                </div>
-                <div className="result-body">{res.blockText}</div>
-                <div className="result-arrow">
-                  <ArrowRight size={14} />
-                </div>
-              </div>
-            ))}
+        <div ref={list} id="note-matches" role="listbox" aria-label="Найденные заметки" className="search-results-list" hidden={!results.length}>
+          {results.map(({ location, blockId, text }, i) => (
+            <button key={blockId ? 'block-' + blockId : 'page-' + location.pageId}
+              type="button" className="search-result-item" role="option" tabIndex={-1}
+              id={`note-hit-${i}`} aria-selected={selected === i} onClick={() => goTo(i)}>
+              <span className="result-header">
+                <span>{location.notebookTitle}</span> / <span className="result-section">{location.sectionTitle}</span>
+                {blockId && <> / <span className="result-page">{location.pageTitle}</span></>}
+              </span>
+              <span className={blockId ? 'result-body' : 'result-body result-page'}>{text}</span>
+              <ArrowRight className="result-arrow" size={14} />
+            </button>
+          ))}
         </div>
+        {total > 0 && <div className="search-footer">
+          {total > SEARCH_PAGE_SIZE && <button disabled={!offset} onClick={() => showPage(offset - SEARCH_PAGE_SIZE)}>Назад</button>}
+          <span role="status">{offset + 1}–{offset + results.length} из {total}</span>
+          {total > SEARCH_PAGE_SIZE ?
+            <button disabled={offset + results.length >= total} onClick={() => showPage(offset + SEARCH_PAGE_SIZE)}>Далее</button>
+            : <span>↑ ↓ · Enter</span>}
+        </div>}
       </div>
     </div>
   );
-};
+}

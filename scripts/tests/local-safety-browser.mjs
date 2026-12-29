@@ -4,8 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 
-if (!process.env.NOTES_PLAYWRIGHT_MODULE) throw new Error('Set NOTES_PLAYWRIGHT_MODULE to an installed Playwright module');
-const { chromium } = createRequire(import.meta.url)(process.env.NOTES_PLAYWRIGHT_MODULE);
+const { chromium } = createRequire(import.meta.url)(process.env.NOTES_PLAYWRIGHT_MODULE || 'playwright');
 const server = await createServer({ server: { host: '127.0.0.1', port: 0 }, plugins: [{
   name: 'local-safety-fixture',
   configureServer(vite) {
@@ -45,12 +44,15 @@ const server = await createServer({ server: { host: '127.0.0.1', port: 0 }, plug
 let browser;
 try {
   await server.listen();
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, channel:process.env.NOTES_BROWSER_CHANNEL || undefined });
   const context = await browser.newContext();
   await context.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
   await context.route('**/src/services/sync/tursoProvider.ts*', route => route.fulfill({ contentType: 'application/javascript', body: 'export class TursoProvider {}' }));
   await context.route('**/src/services/sync/supabaseProvider.ts*', route => route.fulfill({ contentType: 'application/javascript', body: 'export class SupabaseProvider { setTokenProvider() {} }' }));
-  await context.route('**/src/store/useNotebookStore.ts*', route => route.fulfill({ contentType: 'application/javascript', body: 'export const useNotebookStore = { getState: () => ({ refreshFromStorage: async () => {} }) };' }));
+  await context.route('**/src/store/useNotebookStore.ts*', route => route.fulfill({ contentType: 'application/javascript', body: `
+    export const useNotebookStore = { getState: () => ({ refreshFromStorage: async () => {} }) };
+    export const replaceEmptyStarter = () => { throw Error('Unexpected starter replacement'); };
+  ` }));
   const page = await context.newPage();
   const unexpected = [];
   page.on('pageerror', error => unexpected.push(error.message));

@@ -8,12 +8,13 @@ import {
 import { LogIn } from 'lucide-react';
 import { useSyncStore, syncEngine } from '../../services/sync/syncEngine';
 import { CLERK_PUBLISHABLE_KEY } from '../../config/clerk';
+import { useUiStore } from '../../store/useUiStore';
+import { finishEditing } from './EditorTab';
 
 export const AuthControls: React.FC = () => {
   if (!CLERK_PUBLISHABLE_KEY) {
-    return <div className="auth-placeholder" title="Clerk не настроен; заметки сохраняются локально">
-      <span className="auth-error-text">Локальный режим</span>
-    </div>;
+    // The local storage badge already communicates this and opens backups.
+    return null;
   }
 
   return <ClerkAuthControls />;
@@ -49,6 +50,13 @@ const ClerkAuthControls: React.FC = () => {
       }
 
       setUser(currentUserId);
+      if (currentUserId && sessionStorage.getItem('notes_guest_login') === currentUserId) {
+        sessionStorage.removeItem('notes_guest_login');
+        void import('../../db/guestCopy').then(module => module.hasGuestNotes())
+          .then(found => {
+            if (found && useSyncStore.getState().userId === currentUserId) useUiStore.getState().setSettingsOpen(true);
+          }).catch(() => { /* Manual copy remains accessible in settings. */ });
+      }
 
       // При первом входе автоматически запускаем синхронизацию
       if (currentUserId && providerType !== 'local') {
@@ -58,7 +66,6 @@ const ClerkAuthControls: React.FC = () => {
   }, [isLoaded, isSignedIn, user, getToken, setUser, providerType]);
 
   const [loadTimedOut, setLoadTimedOut] = React.useState(false);
-  const [retryKey, setRetryKey] = React.useState(0);
 
   useEffect(() => {
     if (!isLoaded) {
@@ -75,13 +82,16 @@ const ClerkAuthControls: React.FC = () => {
     } else {
       setLoadTimedOut(false);
     }
-  }, [isLoaded, retryKey]);
+  }, [isLoaded]);
 
-  const handleRetry = (e: React.MouseEvent) => {
+  const handleRetry = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    setLoadTimedOut(false);
-    setRetryKey((prev) => prev + 1);
-    console.info('[Clerk Auth] Повторная попытка проверки статуса авторизации...');
+    try {
+      await finishEditing();
+      window.location.reload();
+    } catch {
+      alert('Не удалось сохранить правки. Проверьте свободное место перед повторным входом.');
+    }
   };
 
   if (!isLoaded) {

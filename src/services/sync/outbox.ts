@@ -6,6 +6,7 @@ import type { SyncBinding } from './outboxContext';
 import { revisionKey, putRevision } from './revisionState';
 import type { RevisionState } from './revisionState';
 import { invalidateLocalSyncEpoch } from './localEpoch';
+import type { CloudPullResult } from './types';
 
 export type OutboxEntity = 'notebooks' | 'sections' | 'pages';
 export const outboxSessionId = crypto.randomUUID();
@@ -36,10 +37,64 @@ export async function queueLocalChange(tx: WriteTransaction, entity: OutboxEntit
   }
 }
 
-export async function pendingOutbox(binding: SyncBinding): Promise<OutboxEntry[]> {
+export async function pendingOutbox(binding: SyncBinding, includeDrafts = false): Promise<OutboxEntry[]> {
   const db = await getDB();
   const all = await db.getAll('syncOutbox');
-  return all.filter((row): row is OutboxEntry => row.provider === binding.provider && row.userId === binding.userId);
+  return all.filter((row): row is OutboxEntry => row.provider === binding.provider && row.userId === binding.userId ||
+    includeDrafts && row.provider !== 'state' && row.userId === null);
+}
+
+type ParentRef = { entity: 'notebooks' | 'sections'; id: string };
+
+// Offline drafts can start in a template whose parents have never been sent.
+// Include just the unconfirmed ancestors in the same scoped cloud read.
+export async function unconfirmedParents(binding: SyncBinding, entries: OutboxEntry[]): Promise<ParentRef[]> {
+  const db = await getDB();
+  const tx = db.transaction(['notebooks', 'sections', 'pages', 'syncOutbox'], 'readonly');
+  const seen = new Set(entries.map(entry => `${entry.entity}:${entry.entityId}`));
+  const parents: ParentRef[] = [];
+  const visit = async (entity: ParentRef['entity'], id: string) => {
+    const key = `${entity}:${id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const parent = await tx.objectStore(entity).get(id);
+    if (!parent || parent.deletedAt) return;
+    const revision = await tx.objectStore('syncOutbox').get(revisionKey(binding, entity, id));
+    if (!revision) parents.push({ entity, id });
+    if ('notebookId' in parent) await visit('notebooks', parent.notebookId);
+  };
+  for (const entry of entries) {
+    if (entry.action !== 'put' || entry.entity === 'notebooks') continue;
+    const row = await tx.objectStore(entry.entity).get(entry.entityId);
+    if (!row || row.deletedAt) continue;
+    if ('sectionId' in row) await visit('sections', row.sectionId);
+    else await visit('notebooks', row.notebookId);
+  }
+  await tx.done;
+  return parents;
+}
+
+export async function queueMissingParents(binding: SyncBinding, parents: ParentRef[], cloud: CloudPullResult) {
+  const missing = parents.filter(({ entity, id }) => !cloud[entity].some(row => row.id === id));
+  if (!missing.length) return [];
+  const db = await getDB();
+  const tx = db.transaction(['notebooks', 'sections', 'syncOutbox'], 'readwrite');
+  const pending: OutboxEntry[] = [];
+  for (const { entity, id } of missing) {
+    const parent = await tx.objectStore(entity).get(id);
+    const key = JSON.stringify([binding.provider, binding.userId, entity, id]);
+    const store = tx.objectStore('syncOutbox');
+    // A concurrent edit or removal invalidates the batch. Never replace its
+    // operation or send an older child against a possibly deleted parent.
+    if (!parent || parent.deletedAt || await store.get(key) || await store.get(revisionKey(binding, entity, id))) {
+      await tx.done;
+      throw new Error('Раздел или блокнот изменился во время синхронизации. Повторите отправку.');
+    }
+    await queueLocalChange(tx, entity, id, 'put', binding);
+    pending.push(await store.get(key) as OutboxEntry);
+  }
+  await tx.done;
+  return pending;
 }
 
 export async function acknowledgeOutbox(entry: OutboxEntry, revision?: string | null, contentRevision?: string | null): Promise<void> {
@@ -74,14 +129,18 @@ export async function readOutboxSnapshot(entry: OutboxEntry) {
 }
 
 // Explicit UI action only: anonymous drafts are never silently assigned to an account.
-export async function claimUnownedOutbox(binding: SyncBinding): Promise<void> {
+export async function claimUnownedOutbox(binding: SyncBinding, allDrafts = false): Promise<void> {
   if (!binding.userId) return;
   const db = await getDB();
   const tx = db.transaction('syncOutbox', 'readwrite');
-  for (const entry of await tx.store.getAll()) {
-    if (entry.provider !== binding.provider || entry.userId !== null) continue;
+  const rows = await tx.store.getAll();
+  for (const entry of rows.sort((a, b) => ('createdAt' in b ? b.createdAt : 0) - ('createdAt' in a ? a.createdAt : 0))) {
+    if (entry.provider === 'state' || entry.userId !== null || !allDrafts && entry.provider !== binding.provider) continue;
     const key = JSON.stringify([binding.provider, binding.userId, entry.entity, entry.entityId]);
-    await tx.store.put({ ...entry, ...binding, key, operationId: crypto.randomUUID() });
+    const existing = await tx.store.get(key) as OutboxEntry | undefined;
+    // The target may already contain an edit made after login. Keep that
+    // intent and the target provider's base, never a foreign revision.
+    await queueLocalChange(tx, entry.entity, entry.entityId, existing?.action ?? entry.action, binding);
     await tx.store.delete(entry.key);
   }
   await tx.done;

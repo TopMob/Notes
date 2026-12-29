@@ -6,11 +6,13 @@ import { useCanvasStore } from '../../store/useCanvasStore';
 import { globalCommandStack } from '../../canvas/history/CommandStack';
 import { convertPowersToSuperscript, handlePowerKeyDown } from '../../utils/mathText';
 import { assetManager, ASSET_READY_EVENT } from '../../services/assets/assetManager';
+import { editorHTML } from './editorHTML';
 import { escapeHtml } from '../../utils/html';
 
 interface TextBlockViewProps {
   block: TextBlock;
   isActive: boolean;
+  observeHeight?: (node: HTMLDivElement, id: string) => () => void;
 }
 
 export const STRUCTURAL_SELECTORS =
@@ -32,12 +34,13 @@ export const MIN_TEXT_BLOCK_WIDTH = 24;
 export const TextBlockView = React.memo(function TextBlockView({
   block,
   isActive,
+  observeHeight,
 }: TextBlockViewProps) {
-  const { activeTool, updateTextBlock, removeTextBlock, setTextBlockHeight } = useCanvasStore(useShallow(state => ({
+  const { activeTool, updateTextBlock, removeTextBlock, editText } = useCanvasStore(useShallow(state => ({
     activeTool: state.activeTool,
     updateTextBlock: state.updateTextBlock,
     removeTextBlock: state.removeTextBlock,
-    setTextBlockHeight: state.setTextBlockHeight,
+    editText: state.editText,
   })));
   const onSelect = () => useCanvasStore.getState().setSelection([], [], [block.id]);
 
@@ -45,6 +48,15 @@ export const TextBlockView = React.memo(function TextBlockView({
   const contentRef = useRef<HTMLDivElement | null>(null);
   const lastHtmlRef = useRef(block.contentHTML);
   const currentBlockIdRef = useRef(block.id);
+  const changedRef = useRef(false);
+
+  const saveInput = () => {
+    if (!contentRef.current) return;
+    changedRef.current = true;
+    const html = editorHTML(contentRef.current);
+    lastHtmlRef.current = html;
+    editText(block.id, html);
+  };
 
   // Безопасная синхронизация DOM-содержимого без сброса позиции каретки
   useLayoutEffect(() => {
@@ -74,32 +86,15 @@ export const TextBlockView = React.memo(function TextBlockView({
   const [dragStart, setDragStart] = useState({ x: 0, y: 0, blockX: block.x, blockY: block.y });
   const [resizeStart, setResizeStart] = useState({ startX: 0, initialWidth: block.width });
 
-  // Измерение высоты контейнера для идеального хитбокса.
-  // offsetHeight не зависит от CSS transform, поэтому это уже высота в мировых единицах.
-  useEffect(() => {
-    if (!containerRef.current) return;
-    const updateHeight = () => {
-      if (containerRef.current) {
-        const measuredHeight = Math.round(containerRef.current.offsetHeight);
-        setTextBlockHeight(block.id, measuredHeight);
-      }
-    };
-    updateHeight();
-
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
-      ro = new ResizeObserver(() => updateHeight());
-      ro.observe(containerRef.current);
-    }
-    return () => {
-      if (ro) ro.disconnect();
-    };
-  }, [block.id, setTextBlockHeight]);
+  useLayoutEffect(() => {
+    if (containerRef.current) return observeHeight?.(containerRef.current, block.id);
+  }, [block.id, observeHeight]);
 
   // Авто-фокус при создании пустого блока
   useEffect(() => {
-    if (isActive && contentRef.current && (!block.contentHTML || block.contentHTML === '<p></p>' || block.contentHTML === '<p><br></p>')) {
-      contentRef.current.focus();
+    if (isActive && contentRef.current && document.activeElement !== contentRef.current &&
+        (!block.contentHTML || block.contentHTML === '<p></p>' || block.contentHTML === '<p><br></p>')) {
+      contentRef.current.focus({ preventScroll: true });
       // Установить курсор в начало
       const range = document.createRange();
       const sel = window.getSelection();
@@ -112,7 +107,7 @@ export const TextBlockView = React.memo(function TextBlockView({
 
   // Рендер формул KaTeX внутри блока
   useEffect(() => {
-    if (!contentRef.current) return;
+    if (!contentRef.current || !block.contentHTML.includes('data-latex')) return;
 
     const formulas = contentRef.current.querySelectorAll('.katex-rendered-block[data-latex]');
     if (!formulas.length) return;
@@ -129,7 +124,7 @@ export const TextBlockView = React.memo(function TextBlockView({
 
   // Keep live images owned while mounted, including asynchronous hydration.
   useEffect(() => {
-    if (!contentRef.current) return;
+    if (!contentRef.current || !block.contentHTML.includes('data-asset-id')) return;
     let active = true;
     const images = new Map<string, HTMLImageElement[]>();
     for (const img of contentRef.current.querySelectorAll<HTMLImageElement>('img[data-asset-id]')) {
@@ -273,10 +268,7 @@ export const TextBlockView = React.memo(function TextBlockView({
       if (updatedLatex !== null && updatedLatex.trim() && updatedLatex.trim() !== currentLatex) {
         target.setAttribute('data-latex', updatedLatex.trim());
         target.textContent = '$' + updatedLatex.trim() + '$';
-        if (contentRef.current) {
-          lastHtmlRef.current = contentRef.current.innerHTML;
-          updateTextBlock(block.id, { contentHTML: contentRef.current.innerHTML });
-        }
+        saveInput();
       }
     }
   };
@@ -432,42 +424,25 @@ export const TextBlockView = React.memo(function TextBlockView({
         // ignore
       }
       tableResizeRef.current = null;
-      if (contentRef.current) {
-        lastHtmlRef.current = contentRef.current.innerHTML;
-        updateTextBlock(block.id, { contentHTML: contentRef.current.innerHTML });
-      }
+      saveInput();
     }
   };
 
   const handleBlur = () => {
-    if (!contentRef.current) return;
-
-    // Авто-удаление пустого блока (OneNote поведение)
-    // Сохраняет блоки с таблицами, выносками, картинками, формулами даже без текста
-    if (isBlockEmpty(contentRef.current)) {
-      removeTextBlock(block.id);
-      return;
-    }
-
-    let html = contentRef.current.innerHTML;
-
-    // Авто-конвертация введенных $formula$ в рендерируемые KaTeX блоки
-    // Заменяет $latex$ вне существующих тегов
-    if (html.includes('$')) {
-      html = html.replace(/\$([^$<>\n\r]+)\$/g, '<span class="katex-rendered-block" data-latex="$1">$$1$</span>');
-    }
-
-    // Авто-конвертация введенных степеней вида ^x (например, 2^2, 10^-3, x^2) в <sup>
-    if (html.includes('^')) {
-      html = convertPowersToSuperscript(html);
-    }
-
-    lastHtmlRef.current = html;
-    updateTextBlock(block.id, { contentHTML: html });
+    const content = contentRef.current;
+    if (!content) return;
+    const html = isBlockEmpty(content)
+      ? null
+      : changedRef.current ? editorHTML(content, true) : block.contentHTML;
+    changedRef.current = false;
+    editText(block.id, html, true);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Let SearchModal handle Ctrl+K in both Latin and Cyrillic layouts.
+    if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyK' || e.key.toLowerCase() === 'k')) return;
     e.stopPropagation();
+    if (e.nativeEvent.isComposing) return;
 
     // Горячие клавиши для верхнего/нижнего индекса:
     // Ctrl+. или Ctrl+Shift+= для верхнего индекса (степени)
@@ -508,16 +483,7 @@ export const TextBlockView = React.memo(function TextBlockView({
     }
 
     // Интерактивная авто-конвертация степеней ^x при вводе пробела, Enter или мат. операторов
-    const converted = handlePowerKeyDown(e, () => {
-      if (contentRef.current) {
-        lastHtmlRef.current = contentRef.current.innerHTML;
-        updateTextBlock(block.id, { contentHTML: contentRef.current.innerHTML });
-      }
-    });
-
-    if (converted) {
-      return;
-    }
+    handlePowerKeyDown(e, saveInput);
   };
 
   const handlePaste = async (e: React.ClipboardEvent<HTMLDivElement>) => {
@@ -569,14 +535,7 @@ export const TextBlockView = React.memo(function TextBlockView({
         }
       }
 
-      if (contentRef.current) {
-        lastHtmlRef.current = contentRef.current.innerHTML;
-        const newWidth = Math.max(block.width, 380);
-        updateTextBlock(block.id, {
-          contentHTML: contentRef.current.innerHTML,
-          width: newWidth,
-        });
-      }
+      saveInput();
       return;
     }
 
@@ -586,10 +545,7 @@ export const TextBlockView = React.memo(function TextBlockView({
       e.preventDefault();
       const converted = convertPowersToSuperscript(escapeHtml(plain));
       document.execCommand('insertHTML', false, converted);
-      if (contentRef.current) {
-        lastHtmlRef.current = contentRef.current.innerHTML;
-        updateTextBlock(block.id, { contentHTML: contentRef.current.innerHTML });
-      }
+      saveInput();
     }
   };
 
@@ -621,20 +577,14 @@ export const TextBlockView = React.memo(function TextBlockView({
         }
       }
 
-      if (contentRef.current) {
-        lastHtmlRef.current = contentRef.current.innerHTML;
-        const newWidth = Math.max(block.width, 380);
-        updateTextBlock(block.id, {
-          contentHTML: contentRef.current.innerHTML,
-          width: newWidth,
-        });
-      }
+      saveInput();
     }
   };
 
   return (
     <div
       ref={containerRef}
+      data-text-block-id={block.id}
       className={`text-block-container ${isActive ? 'selected' : ''}`}
       style={{
         position: 'absolute',
@@ -689,6 +639,7 @@ export const TextBlockView = React.memo(function TextBlockView({
         spellCheck
         suppressContentEditableWarning
         data-placeholder="Введите текст..."
+        onInput={saveInput}
         onPointerDown={handleContentPointerDown}
         onPointerMove={handleContentPointerMove}
         onPointerUp={handleContentPointerUp}

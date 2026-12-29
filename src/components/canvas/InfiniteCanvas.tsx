@@ -18,6 +18,7 @@ import { useUiStore } from '../../store/useUiStore';
 import { useShortcutsStore, MouseChordType } from '../../store/useShortcutsStore';
 import { GestureManager } from '../../canvas/input/GestureManager';
 import { assetManager } from '../../services/assets/assetManager';
+import { escapeHtml } from '../../utils/html';
 
 export const InfiniteCanvas: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -113,6 +114,9 @@ export const InfiniteCanvas: React.FC = () => {
     h: window.innerHeight,
   });
   const [dpr, setDpr] = useState(window.devicePixelRatio || 1);
+  React.useLayoutEffect(() => {
+    useCanvasStore.getState().setTextViewportWidth(viewportSize.w);
+  }, [viewportSize.w]);
 
   // Состояние активного рисования
   const isPointerDownRef = useRef(false);
@@ -213,7 +217,7 @@ export const InfiniteCanvas: React.FC = () => {
         currentPageId,
         file.name
       ).catch(error => { alert(error.message); return null; });
-      if (!savedAsset) return;
+      if (!savedAsset || useCanvasStore.getState().currentPageId !== currentPageId) return;
       const { id: assetId, url, width: imgW } = savedAsset;
 
       // 2. Рассчитываем координаты вставки
@@ -234,20 +238,13 @@ export const InfiniteCanvas: React.FC = () => {
         x: Math.round(worldPos.x),
         y: Math.round(worldPos.y),
         width: initialWidth,
-        contentHTML: `<div class="image-wrapper"><img src="${url}" data-asset-id="${assetId}" alt="${file.name || 'Изображение'}" style="max-width: 100%; border-radius: 6px; display: block; margin: 6px 0;" /></div><p><br></p>`,
+        contentHTML: `<div class="image-wrapper"><img src="${url}" data-asset-id="${escapeHtml(assetId)}" alt="${escapeHtml(file.name || 'Изображение')}" style="max-width: 100%; border-radius: 6px; display: block; margin: 6px 0;" /></div><p><br></p>`,
         zIndex: 10 + useCanvasStore.getState().textBlocks.length,
       };
 
-      globalCommandStack.execute({
-        execute: () => {
-          useCanvasStore.getState().addTextBlock(newBlock);
-          useCanvasStore.getState().setSelection([], [], [newId]);
-        },
-        undo: () => {
-          useCanvasStore.getState().removeTextBlock(newId, true);
-        },
-        description: 'Вставка изображения',
-      });
+      // addTextBlock already records one undoable command.
+      useCanvasStore.getState().addTextBlock(newBlock);
+      useCanvasStore.getState().setSelection([], [], [newId]);
     },
     [currentPageId, viewportSize]
   );

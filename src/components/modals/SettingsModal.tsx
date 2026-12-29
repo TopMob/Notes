@@ -19,6 +19,10 @@ import {
 } from 'lucide-react';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { useUiStore } from '../../store/useUiStore';
+import { useOffline, registerOffline } from '../../offline';
+import { OFFLINE_OWNER } from '../../services/sync/outboxContext';
+import { useSyncStore } from '../../services/sync/syncEngine';
+import { useNotebookStore } from '../../store/useNotebookStore';
 import {
   useShortcutsStore,
   formatKeyShortcutLabel,
@@ -38,6 +42,32 @@ const MOUSE_OPTIONS: { id: MouseChordType; label: string }[] = [
 
 export const SettingsModal: React.FC = () => {
   const { isSettingsOpen, setSettingsOpen, theme, setTheme } = useUiStore();
+  const offline = useOffline(state => state.status);
+  const userId = useSyncStore(state => state.userId);
+  const [copyState, setCopyState] = useState<'idle'|'copying'|'done'>('idle');
+  const [copyResult, setCopyResult] = useState('');
+  const importGuest = async () => {
+    if (!userId || copyState !== 'idle') return;
+    setCopyState('copying');
+    let copied = false;
+    try {
+      const { hasGuestNotes, copyGuestNotes } = await import('../../db/guestCopy');
+      if (!await hasGuestNotes()) {
+        setCopyResult('В этом браузере нет гостевых конспектов.');
+        return;
+      }
+      if (!confirm('Добавить активные гостевые блокноты в текущий аккаунт? При включённой синхронизации копии будут отправлены в облако. Оригиналы останутся доступны гостям этого браузера.')) return;
+      await useCanvasStore.getState().flushAllSaves();
+      const count = await copyGuestNotes(userId);
+      copied = true;
+      setCopyResult('Скопировано страниц — ' + count + '. Откройте список блокнотов, чтобы увидеть копии.');
+      await useNotebookStore.getState().refreshFromStorage(new Set());
+    } catch (error) {
+      setCopyResult(copied ? 'Копии созданы. Обновите страницу для просмотра.' :
+        error instanceof Error ? error.message : 'Не удалось скопировать гостевые записи.');
+    } finally { setCopyState(copied ? 'done' : 'idle'); }
+  };
+  const [trusted, setTrusted] = useState(() => localStorage.getItem(OFFLINE_OWNER));
   const {
     penCursorStyle,
     setPenCursorStyle,
@@ -156,6 +186,34 @@ export const SettingsModal: React.FC = () => {
         <div className="modal-body settings-modal-body">
           {activeTab === 'general' ? (
             <>
+              <div className="settings-section">
+                <h4 className="settings-section-title">Работа без интернета</h4>
+                <p className="settings-section-desc" role="status">
+                  {offline === 'ready' ? 'Редактор, формулы и экспорт готовы к работе без сети.'
+                    : offline === 'installing' ? 'Сохраняем файлы редактора на устройстве…'
+                    : offline === 'error' ? 'Не удалось сохранить файлы редактора. Проверьте сеть и свободное место.'
+                    : 'Для запуска без сети откройте установленную сборку по HTTPS в поддерживаемом браузере.'}
+                </p>
+                {offline === 'error' && <button className="btn btn-secondary" onClick={() => void registerOffline()}>Повторить загрузку</button>}
+                {userId && <label className="offline-permission">
+                  <input type="checkbox" checked={trusted === userId} onChange={event => {
+                    if (event.target.checked) localStorage.setItem(OFFLINE_OWNER, userId);
+                    else localStorage.removeItem(OFFLINE_OWNER);
+                    setTrusted(event.target.checked ? userId : null);
+                  }} />
+                  <span>Открывать мои конспекты без проверки входа при отсутствии связи
+                    <small>Только для личного устройства. Любой, кто использует этот профиль браузера, сможет их прочитать. Выход из аккаунта отключит доступ.</small>
+                  </span>
+                </label>}
+              </div>
+              {userId && <div className="settings-section">
+                <h4 className="settings-section-title">Записи до входа</h4>
+                <p className="settings-section-desc">Гостевой блокнот хранится отдельно. Добавить его в аккаунт можно без замены других записей.</p>
+                <button className="btn btn-secondary" disabled={copyState !== 'idle'} onClick={importGuest}>
+                  {copyState === 'copying' ? 'Копирование…' : 'Скопировать гостевые записи'}
+                </button>
+                {copyResult && <p role="status" className="settings-section-desc">{copyResult}</p>}
+              </div>}
               {/* Секция 1: Стиль курсора */}
               <div className="settings-section">
                 <h4 className="settings-section-title">Стиль курсора рисования</h4>

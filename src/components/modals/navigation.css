@@ -1,0 +1,90 @@
+.search-modal .search-modal-input {
+  min-width: 0;
+}
+
+.search-modal .search-result-item {
+  width: 100%;
+  text-align: left;
+  padding-right: 32px;
+  overflow-wrap: anywhere;
+}
+
+.search-modal .search-result-item[aria-selected="true"] {
+  background: var(--brand-onenote-light);
+}
+
+.search-modal .result-header {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.search-modal .result-page {
+  font-weight: 600;
+}
+
+.search-modal .search-empty,
+.search-modal .search-loading,
+.trash-modal [role="alert"] {
+  padding: 14px;
+  color: var(--ink-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.search-modal [role="alert"],
+.trash-modal [role="alert"] {
+  color: var(--status-danger);
+}
+
+.search-footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.search-footer button {
+  color: var(--brand-onenote);
+  padding: 8px;
+  font-weight: 600;
+}
+
+.search-footer button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+@media (max-width: 620px) {
+  .trash-modal .trash-toolbar,
+  .trash-modal .trash-tabs,
+  .trash-modal .trash-item,
+  .trash-modal .trash-item-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .trash-modal .trash-item-info {
+    flex-basis: 100%;
+  }
+
+  .trash-modal .trash-item-actions {
+    margin-left: auto;
+  }
+
+  .trash-modal .trash-action-btn,
+  .trash-modal .btn-empty-trash,
+  .trash-modal .trash-tab-btn {
+    min-height: 36px;
+  }
+
+  .trash-modal .trash-tab-btn {
+    padding-inline: 5px;
+  }
+
+  .search-modal .search-results-list {
+    max-height: 50dvh;
+  }
+}

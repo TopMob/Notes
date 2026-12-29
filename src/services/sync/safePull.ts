@@ -15,6 +15,7 @@ export interface PullRevisions {
   unchanged: Set<string>;
   bases: { entity: OutboxEntity; id: string; hash: string | null; contentHash: string | null; canonical: string; conflict: boolean }[];
   assets: ImageAssetRecord[];
+  replaceStarter?: boolean;
   isSnapshotCurrent: (local: any[][], outbox: any[]) => boolean;
 }
 
@@ -71,6 +72,13 @@ export async function applyCloudPull(db: IDBPDatabase<OneNoteDB>, cloud: CloudPu
     checkCurrent();
     if (revisions && !revisions.isSnapshotCurrent(local, await tx.objectStore('syncOutbox').getAll())) throw new Error('Локальная база изменилась в другой вкладке. Повторите синхронизацию.');
     const maps = Object.fromEntries(stores.map((name, i) => [name, new Map(local[i].map(row => [row.id, row]))])) as Record<typeof stores[number], Map<string, any>>;
+    if (revisions?.replaceStarter) {
+      if (await tx.objectStore('assets').count()) throw new Error('В начальном блокноте появились вложения. Повторите синхронизацию.');
+      for (const name of ['pages', 'sections', 'notebooks'] as const) {
+        for (const id of maps[name].keys()) await tx.objectStore(name).delete(id);
+        maps[name].clear();
+      }
+    }
     const merged = (name: 'notebooks' | 'sections' | 'pages', remote: any[]) => {
       const rows = new Map(maps[name]);
       for (const row of remote) rows.set(row.id, { ...rows.get(row.id), ...row });
@@ -189,6 +197,9 @@ export async function applyCloudPull(db: IDBPDatabase<OneNoteDB>, cloud: CloudPu
       checkCurrent();
       maps[name].set(el.id, el.data);
       pulled.elements++; changedPageIds.add(el.pageId);
+    }
+    if (revisions?.replaceStarter && (!pulled.pages || conflicts.size)) {
+      throw new Error('В облаке пока нет доступной страницы. Начальный блокнот оставлен без изменений.');
     }
     const pageConflicts = new Set(conflicts);
     if (revisions) for (const base of revisions.bases) {

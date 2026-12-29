@@ -9,6 +9,10 @@ test('append rendering rejects markers, edits, camera changes, undo and ambiguou
   const a={id:'a',tool:'pen',createdAt:10}, b={id:'b',tool:'pen',createdAt:20};
   const previous={camera:{x:0,y:0,zoom:1},viewportSize:{w:100,h:100},dpr:1,strokes:[a],shapes:[],latestTime:10};
   assert.equal(appendOnlyItem(previous,{...previous,strokes:[a,b]}),b);
+  a.bounds={minX:0,minY:10,maxX:70,maxY:70};
+  assert.equal(appendOnlyItem(previous,{...previous,strokes:[a,{...b,bounds:{...a.bounds}}]}),null);
+  b.bounds={...a.bounds,minX:20};
+  assert.equal(appendOnlyItem(previous,{...previous,strokes:[a,b]}),b);
   assert.equal(appendOnlyItem(previous,{...previous,strokes:[a,{...b,tool:'highlighter'}]}),null);
   assert.equal(appendOnlyItem(previous,{...previous,strokes:[{...a},b]}),null);
   assert.equal(appendOnlyItem(previous,{...previous,camera:{...previous.camera},strokes:[a,b]}),null);

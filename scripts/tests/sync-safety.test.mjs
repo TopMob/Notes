@@ -20,6 +20,7 @@ function conflictFixture() {
   const tables = { notebooks: [{ id: 'n', title: 'Notebook', order: 0, createdAt: 1, updatedAt: 1 }], sections: [{ id: 's', notebookId: 'n', title: 'Section', color: 'blue', order: 0, updatedAt: 1 }], pages: [structuredClone(page)], strokes: [structuredClone(stroke)], shapes: [], textBlocks: [], syncOutbox: [], assets: [] };
   const keyOf = row => row.key ?? row.id;
   const store = name => ({
+    count: async () => tables[name].length,
     getAll: async () => structuredClone(tables[name]),
     get: async id => structuredClone(tables[name].find(row => keyOf(row) === id)),
     put: async row => { const i = tables[name].findIndex(old => keyOf(old) === keyOf(row)); if (i < 0) tables[name].push(structuredClone(row)); else tables[name][i] = structuredClone(row); },
@@ -53,7 +54,7 @@ function engineFixture(overrides = {}, localTables = {}, database, boundaries = 
     '../../store/useCanvasStore': { useCanvasStore: { getState: () => canvas, setState() { throw Error('Do not replace active canvas directly'); } } },
     '../../store/useNotebookStore': { useNotebookStore: { getState: () => ({ refreshFromStorage: async () => { refreshes++; } }) } },
     './safePull': { validateCloudPull() {}, applyCloudPull: async () => { applies++; return { pulled: stats, conflicts: new Set() }; } },
-    './outboxContext': { isSyncOwner: () => true, rememberSyncOwner() {} },
+    './outboxContext': { isSyncOwner: () => true, rememberSyncOwner() {}, scopedKey: key => key },
     './outbox': {
       outboxSessionId: 'fixture-session',
       pendingOutbox: async binding => [...queued.values()].filter(entry => entry.userId === binding.userId && entry.provider === binding.provider),
@@ -180,6 +181,53 @@ test('remembered local owner remains stable through signout, account and provide
     data.set('onenote_sync_provider', 'supabase'); assert.equal(context.getSyncBinding().provider, 'supabase');
     data.set('onenote_sync_provider', 'local'); assert.equal(context.getSyncBinding(), null);
   } finally { globalThis.localStorage = original; }
+});
+
+test('starter IDs differ per database and legacy starter recognition refuses edited hierarchies', () => {
+  const { createInitialData, isEmptyStarter } = loadModule('src/db/initialData.ts');
+  const a = createInitialData(), b = createInitialData();
+  for (const entity of ['notebook', 'section', 'page']) assert.notEqual(a[entity].id, b[entity].id);
+  assert.ok(isEmptyStarter([a.notebook], [a.section], [a.page]));
+  assert.ok(!isEmptyStarter([a.notebook], [b.section], [a.page]));
+  assert.ok(!isEmptyStarter([a.notebook], [a.section], [{ ...a.page, title: 'Lecture' }]));
+  assert.ok(!isEmptyStarter([a.notebook], [a.section], [{ ...a.page, slugAliases: ['keep-this'] }]));
+  const book = { ...a.notebook, id: 'nb-my-notebook' };
+  const section = { ...a.section, id: 'sec-quick-notes', notebookId: book.id };
+  const page = { ...a.page, id: 'page-default', sectionId: section.id };
+  assert.ok(isEmptyStarter([book], [section], [page]));
+  assert.ok(!isEmptyStarter([book], [section], [{ ...page, updatedAt: 123 }]));
+});
+
+test('adoption aborts when an empty template has acquired local content, edits or an attachment', async () => {
+  const { applyVersionedPull } = loadModule('src/services/sync/revisionPull.ts');
+  const { createInitialData } = loadModule('src/db/initialData.ts');
+  const { db, tables, cloud, binding } = conflictFixture();
+  const starter = createInitialData();
+  tables.notebooks = [starter.notebook]; tables.sections = [starter.section]; tables.pages = [starter.page];
+  tables.syncOutbox = []; tables.strokes = [];
+  tables.textBlocks = [{ id: 'a', pageId: starter.page.id, contentHTML: 'Never discard text' }];
+  const adopt = () => applyVersionedPull(db, cloud, {}, binding, new Set(), () => true, apply => apply());
+  await assert.rejects(adopt(), /появились правки/);
+  assert.equal(tables.textBlocks[0].contentHTML, 'Never discard text');
+  tables.textBlocks = [];
+  tables.syncOutbox.push({ key: 'work', provider: 'turso', userId: 'user', entity: 'pages', entityId: starter.page.id });
+  await assert.rejects(adopt(), /появились правки/);
+  tables.syncOutbox = [];
+  tables.assets.push({ id: 'photo' });
+  await assert.rejects(adopt(), /появились вложения/);
+  assert.equal(tables.pages[0].id, starter.page.id);
+  assert.equal(tables.assets[0].id, 'photo');
+});
+
+test('queued change marks sync as pending before upload and deduplicates repeated notifications', async () => {
+  const f = engineFixture();
+  f.useSyncStore.setState({ userId: 'user', status: 'synced' });
+  for (let i = 0; i < 4; i++) f.syncEngine.notifyChange({ pages: [{ id: 'p' }], pageElements: { pageId: 'p' } });
+  assert.equal(f.useSyncStore.getState().status, 'pending');
+  assert.equal(f.useSyncStore.getState().pendingCount, 1);
+  assert.ok(await f.syncEngine.flushPendingChanges());
+  assert.equal(f.useSyncStore.getState().status, 'synced');
+  assert.equal(f.useSyncStore.getState().pendingCount, 0);
 });
 
 test('replaying an interrupted session never replaces differing existing cloud content', () => {

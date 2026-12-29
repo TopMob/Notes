@@ -11,6 +11,7 @@ import { useCanvasStore } from '../../store/useCanvasStore';
 import { RibbonDropdown } from './RibbonDropdown';
 import { SymbolPickerDropdown } from './SymbolPickerDropdown';
 import { assetManager } from '../../services/assets/assetManager';
+import { escapeHtml } from '../../utils/html';
 
 export const RibbonInsert: React.FC = () => {
   const {
@@ -133,8 +134,8 @@ export const RibbonInsert: React.FC = () => {
       addTextBlock({
         id: newId,
         pageId: currentPageId,
-        x: Math.round(-useCanvasStore.getState().camera.x + 100),
-        y: Math.round(-useCanvasStore.getState().camera.y + 120),
+        x: Math.round(useCanvasStore.getState().camera.x - 180),
+        y: Math.round(useCanvasStore.getState().camera.y - 120),
         width: 360,
         contentHTML: `<p>${char}</p>`,
         zIndex: 10 + useCanvasStore.getState().textBlocks.length,
@@ -188,15 +189,19 @@ export const RibbonInsert: React.FC = () => {
       currentPageId,
       file.name
     ).catch(error => { alert(error.message); return null; });
+    e.target.value = '';
     if (!savedAsset) return;
+    if (currentPageId !== useCanvasStore.getState().currentPageId) {
+      alert('Страница сменилась во время загрузки. Вставьте картинку ещё раз на нужной странице.');
+      return;
+    }
     const { id: assetId, url, width: imgW } = savedAsset;
 
     const targetWidth = Math.min(Math.max(imgW || 480, 260), 680);
     insertContent(
-      `<div class="image-wrapper"><img src="${url}" data-asset-id="${assetId}" alt="${file.name}" style="max-width: 100%; border-radius: 6px; display: block; margin: 6px 0;" /></div><p><br></p>`,
+      `<div class="image-wrapper"><img src="${url}" data-asset-id="${assetId}" alt="${escapeHtml(file.name)}" style="max-width: 100%; border-radius: 6px; display: block; margin: 6px 0;" /></div><p><br></p>`,
       targetWidth
     );
-    e.target.value = '';
   };
 
   const GRID_ROWS = 8;

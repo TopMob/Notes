@@ -1,0 +1,110 @@
+.mobile-nav-button, .sidebar-scrim, .mobile-save { display: none; }
+.workspace-message {
+  max-width: min(440px, 92vw);
+  padding: 24px;
+  background: var(--bg-card);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.workspace-message h2 { font-size: 18px; }
+.workspace-message p { margin: 12px 0; color: var(--ink-secondary); }
+.workspace-message .btn { margin: 4px 8px 0 0; }
+.offline-permission {
+  display: flex;
+  align-items: flex-start;
+  font-size: 13px;
+  gap: 8px;
+  line-height: 1.45;
+}
+.offline-permission input { accent-color: var(--accent); margin-top: 3px; }
+.offline-permission small { display: block; color: var(--ink-secondary); font-size: 12px; }
+.cloud-provider-card { text-align: left; }
+.sync-info-row, .provider-header { flex-wrap: wrap; }
+.app-container { height: 100dvh; }
+.app-header, .ribbon-container { flex-shrink: 0; }
+.modal-content { max-height: 94dvh; }
+.modal-content > .modal-body { overflow-y: auto; overscroll-behavior: contain; }
+.modal-header, .modal-footer { flex-shrink: 0; }
+.add-item-btn { justify-content: center; min-height: 42px; padding: 6px; }
+.local-save.error, .sync-badge-btn.mode-cloud.error { color: var(--status-danger); }
+@media (pointer: coarse), (max-width: 720px) {
+  .item-more-btn { opacity: 1; width: 32px; height: 36px; }
+  .page-item, .section-item { height: 44px; padding-right: 3px; }
+  .sidebar-action-btn { min-width: 36px; min-height: 36px; }
+  .sidebar-header { height: 46px; }
+  .modal-close-btn { min-width: 34px; min-height: 34px; }
+  .tool-btn { min-height: 36px; }
+  .tool-btn.icon-only { min-width: 32px; }
+}
+@media (max-width: 720px) {
+  .app-header { padding: 0 6px; height: 46px; }
+  .header-left { flex: 1; min-width: 0; }
+  .header-right { gap: 2px; }
+  .header-left .brand-group, .sidebar-collapsed { display: none; }
+  .mobile-nav-button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 40px;
+    padding: 0 5px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--brand-onenote);
+  }
+  .mobile-nav-button svg { flex: none; }
+  .mobile-nav-button span { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .header-icon-btn { height: 36px; width: 34px; }
+  .header-right .sync-badge-btn { gap: 4px; padding: 0 6px; height: 32px; font-size: 11px; }
+  .header-right .sync-badge-btn:not(.local-save) { width: 32px; justify-content: center; }
+  .header-right .badge-text, .local-save [role=status], .auth-signin-btn span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .header-right .mobile-save { display: inline; }
+  .auth-signin-btn { height: 32px; padding: 8px; }
+  .auth-error-badge { padding: 0; }
+  .auth-retry-btn { padding: 5px 3px; }
+  .app-container:not(.zen-mode) .sidebar-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 25%);
+    z-index: 29;
+  }
+  .app-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(368px, calc(100vw - 20px));
+    box-shadow: var(--shadow-lg);
+  }
+  .notebook-dropdown-menu { max-width: calc(100vw - 30px); }
+  .ribbon-tabs-strip { padding: 0 5px; height: 36px; }
+  .ribbon-tabs-list { gap: 0; }
+  .ribbon-tab-btn { padding: 0 clamp(5px, 2vw, 11px); font-size: 12px; }
+  .ribbon-content { height: 46px; padding: 0 6px; }
+  .ribbon-collapse-btn { margin-left: 0; }
+  .modal-content { width: calc(100vw - 20px); }
+  .modal-content .modal-body { padding: 12px; }
+  .modal-content .modal-header { padding: 8px 12px; }
+  .modal-header h2, .modal-header h3 { font-size: 15px; }
+  .cloud-provider-card, .cloud-user-status-card { padding: 10px; gap: 8px; overflow-wrap: anywhere; }
+  .settings-tab-btn { flex: 1 1 auto; padding: 9px 5px; }
+  .settings-option-card { padding: 10px; }
+  .export-card { padding: 10px; gap: 8px; }
+  .export-card-info { min-width: 0; }
+  .export-card-icon { width: 32px; height: 34px; }
+  .export-local-info { font-size: 13px; margin-bottom: 10px; }
+}
+@media (max-width: 360px) {
+  .header-icon-btn { width: 30px; }
+  .header-right .local-save:not(.error) .mobile-save { display: none; }
+  .ribbon-tab-btn { padding: 0 5px; }
+}

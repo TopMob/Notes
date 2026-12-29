@@ -4,12 +4,13 @@ import { TursoProvider } from './tursoProvider';
 import { SupabaseProvider, AccessTokenProvider } from './supabaseProvider';
 import { loadPageData } from '../../db/storage';
 import { getDB } from '../../db/idb';
+import { isEmptyStarter } from '../../db/initialData';
 import { Notebook, Section, Page } from '../../types/notebook';
-import { useNotebookStore } from '../../store/useNotebookStore';
+import { replaceEmptyStarter, useNotebookStore } from '../../store/useNotebookStore';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { applyCloudPull, validateCloudPull } from './safePull';
-import { acknowledgeOutbox, pendingOutbox, readOutboxSnapshot, queueLocalChange, outboxSessionId } from './outbox';
-import { isSyncOwner, rememberSyncOwner } from './outboxContext';
+import { acknowledgeOutbox, pendingOutbox, readOutboxSnapshot, queueLocalChange, outboxSessionId, unconfirmedParents, queueMissingParents } from './outbox';
+import { isSyncOwner, rememberSyncOwner, scopedKey } from './outboxContext';
 import { checkOutboxReplay } from './replaySafety';
 import { getRevision, flagConflict } from './revisionState';
 import { canonicalContentVersion, contentVersionHash, versionHash, cloudElementsFor, assetIds } from './protocol.mjs';
@@ -23,6 +24,7 @@ import { invalidateLocalSyncEpoch, localSyncEpoch } from './localEpoch';
 interface SyncStoreState {
   providerType: SyncProviderType;
   status: SyncStatus;
+  pendingCount: number;
   userId: string | null;
   lastSyncedAt: number | null;
   errorMessage: string | null;
@@ -41,40 +43,48 @@ const isVersionConflictMessage = (message: string | null) => !!message && [
   'Облако изменилось во время отправки.',
 ].some(prefix => message.startsWith(prefix));
 
-const getInitialLastSyncedAt = (): number | null => {
-  if (typeof localStorage === 'undefined') return null;
-  const val = localStorage.getItem(STORAGE_LAST_SYNCED_KEY);
-  const num = val ? Number(val) : NaN;
-  return Number.isFinite(num) && num > 0 ? num : null;
-};
+const lastSyncKey = (provider: SyncProviderType) => scopedKey(`${STORAGE_LAST_SYNCED_KEY}:${provider}`);
+
+export function readSyncPreferences(): Pick<SyncStoreState, 'providerType' | 'lastSyncedAt'> {
+  const saved = localStorage.getItem(scopedKey(STORAGE_PROVIDER_KEY));
+  const providerType = saved === 'supabase' || saved === 'local' ? saved : 'turso';
+  const num = Number(localStorage.getItem(lastSyncKey(providerType)));
+  return { providerType, lastSyncedAt: Number.isFinite(num) && num > 0 ? num : null };
+}
 
 export const useSyncStore = create<SyncStoreState>((set) => ({
-  providerType: (localStorage.getItem(STORAGE_PROVIDER_KEY) as SyncProviderType) || 'turso',
-  status: 'synced',
+  providerType: 'turso',
+  status: 'idle',
+  pendingCount: 0,
   userId: null,
-  lastSyncedAt: getInitialLastSyncedAt(),
+  lastSyncedAt: null,
   errorMessage: null,
 
   setProviderType: (type) => {
-    if (type !== useSyncStore.getState().providerType) syncEngine.invalidateCloudCheckpoints();
-    localStorage.setItem(STORAGE_PROVIDER_KEY, type);
-    set({ providerType: type });
+    if (type === useSyncStore.getState().providerType) return;
+    syncEngine.invalidateCloudCheckpoints();
+    syncEngine.resetPending();
+    localStorage.setItem(scopedKey(STORAGE_PROVIDER_KEY), type);
+    set({ ...readSyncPreferences(), status: 'idle', errorMessage: null });
   },
   setUser: (userId) => {
     rememberSyncOwner(userId);
-    set({ userId });
+    if (userId !== useSyncStore.getState().userId) {
+      syncEngine.resetPending();
+      set({ userId, status: 'idle', errorMessage: null });
+    }
     if (userId) {
       syncEngine.flushPendingChanges();
     }
   },
-  setStatus: (status) => set({ status }),
+  setStatus: (status) => set(s => ({ status: status === 'synced' && s.pendingCount ? 'pending' : status })),
   setLastSyncedAt: (lastSyncedAt) => {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_LAST_SYNCED_KEY, String(lastSyncedAt));
+      localStorage.setItem(lastSyncKey(useSyncStore.getState().providerType), String(lastSyncedAt));
     }
     set({ lastSyncedAt });
   },
-  setError: (errorMessage) => set({ errorMessage, status: errorMessage ? 'error' : 'synced' }),
+  setError: (errorMessage) => set(s => ({ errorMessage, status: errorMessage ? 'error' : s.pendingCount ? 'pending' : 'synced' })),
 }));
 
 class SyncEngine {
@@ -97,6 +107,7 @@ class SyncEngine {
   }
   private operationTail: Promise<void> = Promise.resolve();
   private fullSyncPromise: Promise<SyncStats> | null = null;
+  private fullSyncBinding = '';
   private changeRevision = 0;
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.operationTail.then(async (): Promise<T> => {
@@ -112,9 +123,29 @@ class SyncEngine {
   private maxWaitTimer: any = null;
   private retryTimer: any = null;
   private retryDelay = 2000;
-  private readonly IDLE_DELAY = 60000; // 60 секунд (1 минута) тишины для автосохранения
-  private readonly MAX_WAIT = 180000;  // 3 минуты непрерывной работы
-  private pendingPageElementIds = new Set<string>();
+  private readonly IDLE_DELAY = 5000;
+  private readonly MAX_WAIT = 30000;
+  private pendingIds = new Set<string>();
+
+  public resetPending() {
+    this.clearTimers();
+    this.pendingIds.clear();
+    useSyncStore.setState({ pendingCount: 0 });
+  }
+
+  private trackPending(entries: OutboxEntry[]) {
+    this.pendingIds = new Set(entries.map(entry => `${entry.entity}:${entry.entityId}`));
+    useSyncStore.setState({ pendingCount: this.pendingIds.size });
+  }
+
+  private markPending() {
+    const { status, errorMessage } = useSyncStore.getState();
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    useSyncStore.setState({
+      pendingCount: this.pendingIds.size,
+      status: errorMessage ? 'error' : offline ? 'offline' : status === 'syncing' ? 'syncing' : 'pending',
+    });
+  }
 
   constructor() {
     this.tursoProvider = new TursoProvider();
@@ -122,12 +153,20 @@ class SyncEngine {
 
     // Best effort only; browsers may stop network work when a tab closes.
     if (typeof window !== 'undefined') {
-      window.addEventListener('beforeunload', () => {
-        this.flushPendingChanges();
+      const active = () => useSyncStore.getState().userId && this.getActiveProvider();
+      const resume = () => {
+        if (active() && navigator.onLine !== false) void this.syncAll().catch(() => {});
+      };
+      window.addEventListener('online', resume);
+      window.addEventListener('offline', () => {
+        if (active() && !useSyncStore.getState().errorMessage) useSyncStore.getState().setStatus('offline');
       });
+      window.addEventListener('beforeunload', () => { if (active()) void this.flushPendingChanges(); });
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') {
-          this.flushPendingChanges();
+        if (!active()) return;
+        if (document.visibilityState === 'visible') resume();
+        else if (navigator.onLine !== false) {
+          void useCanvasStore.getState().flushAllSaves().then(() => this.flushPendingChanges()).catch(() => {});
         }
       });
     }
@@ -152,16 +191,17 @@ class SyncEngine {
       return; // Локальный режим, в облако ничего не отправляем
     }
 
-    if (payload.pageElements?.pageId) {
-      this.pendingPageElementIds.add(payload.pageElements.pageId);
-    }
-
     // Intent was committed atomically by storage.ts; this notification only wakes the sender.
 
     if (!userId) {
       // Unsent intent survives in IndexedDB even while authentication is loading.
       return;
     }
+    if (payload.pageElements?.pageId) this.pendingIds.add(`pages:${payload.pageElements.pageId}`);
+    for (const entity of ['notebooks', 'sections', 'pages'] as const) {
+      for (const row of payload[entity] || []) this.pendingIds.add(`${entity}:${row.id}`);
+    }
+    this.markPending();
 
     // Для структурных изменений (создание/изменение блокнота или раздела) отправляем быстрее (500мс)
     const isStructural =
@@ -189,11 +229,15 @@ class SyncEngine {
   /**
    * Уведомление об удалении блокнотов, разделов или страниц
    */
-  public notifyDelete(_item: { notebookIds?: string[]; sectionIds?: string[]; pageIds?: string[] }) {
+  public notifyDelete(item: { notebookIds?: string[]; sectionIds?: string[]; pageIds?: string[] }) {
     this.changeRevision++;
     const { userId, providerType } = useSyncStore.getState();
     if (!userId || providerType === 'local') return;
 
+    for (const id of item.notebookIds || []) this.pendingIds.add(`notebooks:${id}`);
+    for (const id of item.sectionIds || []) this.pendingIds.add(`sections:${id}`);
+    for (const id of item.pageIds || []) this.pendingIds.add(`pages:${id}`);
+    this.markPending();
     void this.flushPendingChanges();
   }
 
@@ -211,8 +255,8 @@ class SyncEngine {
     if (!result.length && isVersionConflictMessage(useSyncStore.getState().errorMessage)) {
       const pending = await pendingOutbox({ provider: providerType, userId });
       if (useSyncStore.getState().userId !== userId || this.getActiveProvider() !== provider) throw new Error('Аккаунт изменился');
+      this.trackPending(pending);
       useSyncStore.getState().setError(null);
-      useSyncStore.getState().setStatus(pending.length ? 'syncing' : 'synced');
     }
     return result;
   }
@@ -296,7 +340,7 @@ class SyncEngine {
     }
   }
 
-  private async flushPendingChangesNow(): Promise<boolean> {
+  private clearTimers() {
     // Сбрасываем таймеры
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
@@ -310,6 +354,10 @@ class SyncEngine {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
+  }
+
+  private async flushPendingChangesNow(): Promise<boolean> {
+    this.clearTimers();
 
     const { userId } = useSyncStore.getState();
     const provider = this.getActiveProvider();
@@ -318,28 +366,43 @@ class SyncEngine {
     try {
       if (!isSyncOwner(userId)) throw new Error('Локальные заметки связаны с другим аккаунтом. Отправка в этот аккаунт остановлена.');
       const binding = { provider: useSyncStore.getState().providerType as 'turso' | 'supabase', userId };
-      if ((await pendingOutbox({ ...binding, userId: null })).length) {
-        useSyncStore.getState().setError('Есть локальные правки, сделанные до входа. В настройках облака выберите, отправлять ли их в этот аккаунт.');
-        return false;
-      }
-      const entries = await pendingOutbox(binding);
-      if (!entries.length) { this.pendingPageElementIds.clear(); return true; }
-      useSyncStore.getState().setStatus('syncing');
-      const restoredCloud = provider.guarded && provider.pullEntities
-        ? await provider.pullEntities(userId, entries.map(entry => ({ entity: entry.entity, id: entry.entityId })))
-        : provider.guarded || entries.some(entry => entry.sessionId !== outboxSessionId) ? await provider.pullAll(userId) : null;
-      if (restoredCloud) validateCloudPull(restoredCloud);
       const assertContext = () => {
         if (useSyncStore.getState().userId !== userId || this.getActiveProvider() !== provider || !isSyncOwner(userId)) throw new Error('Аккаунт или провайдер изменился; очередь сохранена для повтора.');
       };
+      // Changing provider must not bypass the explicit first-login decision.
+      const entries = await pendingOutbox(binding, true);
+      assertContext();
+      this.trackPending(entries);
+      if (entries.some(entry => entry.userId === null)) {
+        useSyncStore.getState().setError('Есть локальные правки, сделанные до входа. В настройках облака выберите, отправлять ли их в этот аккаунт.');
+        return false;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        useSyncStore.getState().setStatus('offline');
+        return false;
+      }
+      if (!entries.length) return true;
+      useSyncStore.getState().setStatus('syncing');
+      const parents = provider.guarded && entries.some(e => e.action === 'put' && e.entity !== 'notebooks')
+        ? await unconfirmedParents(binding, entries) : [];
+      assertContext();
+      const restoredCloud = provider.guarded && provider.pullEntities
+        ? await provider.pullEntities(userId, [...entries.map(entry => ({ entity: entry.entity, id: entry.entityId })), ...parents])
+        : provider.guarded || entries.some(entry => entry.sessionId !== outboxSessionId) ? await provider.pullAll(userId) : null;
+      if (restoredCloud) validateCloudPull(restoredCloud);
+      assertContext();
+      if (restoredCloud && parents.length) entries.push(...await queueMissingParents(binding, parents, restoredCloud));
       entries.sort((a, b) => ['notebooks', 'sections', 'pages'].indexOf(a.entity) - ['notebooks', 'sections', 'pages'].indexOf(b.entity));
+      const blocked = new Set<string>();
       for (const entry of entries) {
         assertContext();
         const snapshot = await readOutboxSnapshot(entry);
         if (!snapshot) continue; // A newer operation replaced this entry.
         assertContext();
         if (provider.guarded && restoredCloud) {
-          if (!await this.sendGuarded(provider, userId, entry, snapshot, restoredCloud, assertContext)) return false;
+          if (snapshot.notebook && blocked.has(`notebooks:${snapshot.notebook.id}`) ||
+            snapshot.section && blocked.has(`sections:${snapshot.section.id}`)) continue;
+          if (!await this.sendGuarded(provider, userId, entry, snapshot, restoredCloud, assertContext)) blocked.add(`${entry.entity}:${entry.entityId}`);
           continue;
         }
         if (restoredCloud && entry.sessionId !== outboxSessionId) {
@@ -367,22 +430,23 @@ class SyncEngine {
         await acknowledgeOutbox(entry);
       }
       const remaining = await pendingOutbox(binding);
-      this.pendingPageElementIds = new Set(remaining.filter(entry => entry.entity === 'pages').map(entry => entry.entityId));
+      assertContext();
+      this.trackPending(remaining);
+      if (blocked.size) return false;
       this.retryDelay = 2000;
       const conflicts = (await (await getDB()).getAll('syncOutbox')).filter(row => row.provider === 'state' && row.bindingProvider === binding.provider && row.userId === userId && row.conflict);
       assertContext();
       if (conflicts.length) useSyncStore.getState().setError(`Различаются версии ${conflicts.length} заметок. Выберите рабочую версию в настройках синхронизации.`);
       else {
         useSyncStore.getState().setError(null);
-        useSyncStore.getState().setStatus(remaining.length ? 'syncing' : 'synced');
-        if (!remaining.length) useSyncStore.getState().setLastSyncedAt(Date.now());
+        if (!this.pendingIds.size) useSyncStore.getState().setLastSyncedAt(Date.now());
       }
       if (remaining.length && !this.idleTimer) this.idleTimer = setTimeout(() => { this.idleTimer = null; void this.flushPendingChanges(); }, 500);
       return true;
     } catch (err: any) {
       console.error('[SyncEngine] Durable queue retained after send failure:', err);
-      useSyncStore.getState().setError(err.message || 'Ошибка синхронизации');
       if (useSyncStore.getState().userId === userId && this.getActiveProvider() === provider && isSyncOwner(userId)) {
+        useSyncStore.getState().setError(err.message || 'Ошибка синхронизации');
         this.retryTimer = setTimeout(() => { this.retryTimer = null; void this.flushPendingChanges(); }, this.retryDelay);
         this.retryDelay = Math.min(this.retryDelay * 2, 60000);
       }
@@ -398,10 +462,19 @@ class SyncEngine {
    * 4. Применяет входящие данные атомарно; спорные замены и удаления сохраняют локальную версию.
    */
   public syncAll(): Promise<SyncStats> {
-    if (this.fullSyncPromise) return this.fullSyncPromise;
-    const operation = this.serialize(() => this.syncAllNow());
+    const { userId, providerType } = useSyncStore.getState();
+    const binding = JSON.stringify([userId, providerType]);
+    if (this.fullSyncPromise && this.fullSyncBinding === binding) return this.fullSyncPromise;
+    this.fullSyncBinding = binding;
+    const operation = this.serialize(() => {
+      if (userId !== useSyncStore.getState().userId || providerType !== useSyncStore.getState().providerType) {
+        throw new Error('Аккаунт или провайдер изменился. Синхронизация отменена.');
+      }
+      return this.syncAllNow();
+    });
     this.fullSyncPromise = operation;
-    void operation.then(() => { this.fullSyncPromise = null; }, () => { this.fullSyncPromise = null; });
+    const finish = () => { if (this.fullSyncPromise === operation) this.fullSyncPromise = null; };
+    void operation.then(finish, finish);
     return operation;
   }
 
@@ -420,7 +493,10 @@ class SyncEngine {
     try {
       // 1. Сначала сбрасываем накопившиеся изменения из очереди
       await useCanvasStore.getState().flushAllSaves();
+      if (useSyncStore.getState().userId !== userId || this.getActiveProvider() !== provider) throw new Error('Аккаунт или провайдер изменился во время синхронизации');
       if (!await this.flushPendingChangesNow()) throw new Error(useSyncStore.getState().errorMessage || 'Отправка изменений не завершена. Загрузка облака приостановлена, локальные заметки сохранены.');
+      if (useSyncStore.getState().userId !== userId || this.getActiveProvider() !== provider) throw new Error('Аккаунт или провайдер изменился во время синхронизации');
+      useSyncStore.getState().setStatus('syncing');
 
       // 2. Читаем все локальные данные из IndexedDB
       const snapshotRevision = this.changeRevision;
@@ -455,6 +531,16 @@ class SyncEngine {
       const cloudSecMap = new Map(cloudData.sections.map((s) => [s.id, s]));
       const cloudPageMap = new Map(cloudData.pages.map((p) => [p.id, p]));
 
+      // Adopt an existing account on first login instead of uploading a
+      // second empty notebook. The pull transaction rechecks this snapshot.
+      const replaceStarter = !!provider.guarded && isEmptyStarter(localNotebooks, localSections, localPages) &&
+        cloudData.pages.some(page => {
+          const section = cloudSecMap.get(page.sectionId);
+          const notebook = section && cloudNbMap.get(section.notebookId);
+          return !page.deletedAt && !!section && !section.deletedAt && !!notebook && !notebook.deletedAt;
+        }) && !useCanvasStore.getState().getUnsavedPageIds().length &&
+        (await Promise.all((['strokes', 'shapes', 'textBlocks', 'assets', 'syncOutbox'] as const).map(name => db.count(name)))).every(count => !count);
+
       let pushedNotebooks = 0;
       let pushedSections = 0;
       let pushedPages = 0;
@@ -465,20 +551,24 @@ class SyncEngine {
       let pulledElements = 0;
 
       // 4. ЭТАП PUSH: локальные данные -> в облако
-      if (provider.guarded) {
+      if (provider.guarded && !replaceStarter) {
         const uploaded = new Set<string>();
-        for (const page of localPages) if (!page.deletedAt && cloudPageMap.has(page.id) && provider.uploadAsset) {
-          const data = await loadPageData(page.id);
-          for (const id of assetIds(data)) if (!uploaded.has(id)) {
+        // A verified, unchanged page already had its assets confirmed when
+        // committed or downloaded. Never preload its canvas or hash files again.
+        const omitted = new Set(cloudData.omittedPages?.map(page => page.id));
+        for (const page of localPages) if (!page.deletedAt && cloudPageMap.has(page.id) && provider.uploadAsset && !omitted.has(page.id)) {
+          const textBlocks = await db.getAllFromIndex('textBlocks', 'by-page', page.id);
+          for (const id of assetIds({ textBlocks })) if (!uploaded.has(id)) {
             const asset = await db.get('assets', id);
             if (asset?.blob) { await provider.uploadAsset(id, asset.blob); uploaded.add(id); }
             if (useSyncStore.getState().userId !== userId || this.getActiveProvider() !== provider) throw new Error('Аккаунт изменился; синхронизация остановлена');
           }
         }
+        if (snapshotRevision !== this.changeRevision || snapshotEdits !== useCanvasStore.getState().getEditRevision() || useSyncStore.getState().userId !== userId || this.getActiveProvider() !== provider) throw new Error('Заметки или аккаунт изменились. Синхронизация приостановлена.');
         const tx = db.transaction('syncOutbox', 'readwrite');
         for (const [entity, rows, remote] of [['notebooks', localNotebooks, cloudNbMap], ['sections', localSections, cloudSecMap], ['pages', localPages, cloudPageMap]] as const) {
           for (const row of rows) if (!row.deletedAt && !remote.has(row.id)) {
-            await queueLocalChange(tx, entity, row.id);
+            await queueLocalChange(tx, entity, row.id, 'put', { provider: provider.name as 'turso' | 'supabase', userId });
             if (entity === 'notebooks') pushedNotebooks++;
             if (entity === 'sections') pushedSections++;
             if (entity === 'pages') pushedPages++;
@@ -490,7 +580,7 @@ class SyncEngine {
           cloudData = await this.pullForSync(provider, userId, localPages);
           validateCloudPull(cloudData);
         }
-      } else {
+      } else if (!provider.guarded) {
       // А) Блокноты
       const nbsToPush: Notebook[] = [];
       for (const nb of localNotebooks) {
@@ -585,12 +675,14 @@ class SyncEngine {
       const isCurrent = () =>
         useCanvasStore.getState().getEditRevision() === editRevision && this.changeRevision === changeRevision &&
         useSyncStore.getState().userId === userId && this.getActiveProvider() === provider;
-      const result = provider.guarded ? await applyVersionedPull(db, cloudData, provider, { provider: provider.name as 'turso' | 'supabase', userId }, protectedPageIds, isCurrent) : await applyCloudPull(db, cloudData, protectedPageIds, isCurrent);
+      const result = provider.guarded
+        ? await applyVersionedPull(db, cloudData, provider, { provider: provider.name as 'turso' | 'supabase', userId }, protectedPageIds, isCurrent, replaceStarter ? replaceEmptyStarter : undefined)
+        : await applyCloudPull(db, cloudData, protectedPageIds, isCurrent);
       ({ notebooks: pulledNotebooks, sections: pulledSections, pages: pulledPages, elements: pulledElements } = result.pulled);
 
       // 6. Обновление UI хранилища
       const hasChanges = pulledNotebooks > 0 || pulledSections > 0 || pulledPages > 0 || pulledElements > 0;
-      if (hasChanges && useCanvasStore.getState().saveStatus === 'saved') {
+      if (!replaceStarter && hasChanges && useCanvasStore.getState().saveStatus === 'saved') {
         await useNotebookStore.getState().refreshFromStorage(result.changedPageIds);
       }
 
@@ -599,12 +691,12 @@ class SyncEngine {
       );
 
       this.retryDelay = 2000;
-      useSyncStore.getState().setStatus('synced');
+      if (useSyncStore.getState().userId !== userId || this.getActiveProvider() !== provider) throw new Error('Аккаунт или провайдер изменился во время синхронизации');
       useSyncStore.getState().setError(null);
 
       if (result.conflicts.size) useSyncStore.getState().setError(`Различаются версии ${result.conflicts.size} страниц. Локальные рисунки и текст сохранены; автоматическая замена и облачное удаление этих страниц приостановлены.`);
-      else useSyncStore.getState().setLastSyncedAt(Date.now());
-      if (cloudData.syncToken && !result.conflicts.size && !protectedPageIds.size) this.cloudCheckpoints.set(checkpointKey, { token: cloudData.syncToken, localEpoch: localSyncEpoch() });
+      else if (!this.pendingIds.size) useSyncStore.getState().setLastSyncedAt(Date.now());
+      if (cloudData.syncToken && !result.conflicts.size && !protectedPageIds.size && !this.pendingIds.size) this.cloudCheckpoints.set(checkpointKey, { token: cloudData.syncToken, localEpoch: localSyncEpoch() });
       else this.cloudCheckpoints.delete(checkpointKey);
 
       return {
@@ -623,6 +715,8 @@ class SyncEngine {
       };
     } catch (err: any) {
       console.error('[SyncEngine] syncAll failed:', err);
+      if (useSyncStore.getState().userId !== userId || this.getActiveProvider() !== provider) throw err;
+      if (useSyncStore.getState().status === 'offline') throw new Error('Нет сети. Синхронизация продолжится при подключении.');
       let msg = err.message || 'Ошибка синхронизации';
       if (
         msg.includes('socket disconnected') ||
@@ -630,12 +724,9 @@ class SyncEngine {
         msg.includes('Failed to fetch') ||
         msg.includes('Client network')
       ) {
-        msg = 'Сервер недоступен (блокировка сети или сбой TLS). Рекомендуем переключиться на Turso.';
+        msg = 'Облако недоступно. Проверьте подключение и повторите синхронизацию.';
       }
       useSyncStore.getState().setError(msg);
-      if (this.pendingPageElementIds.size && !this.retryTimer) {
-        this.retryTimer = setTimeout(() => { this.retryTimer = null; void this.flushPendingChanges(); }, this.retryDelay);
-      }
       throw err;
     }
   }

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 
 export type RibbonTab = 'file' | 'home' | 'insert' | 'draw' | 'view';
+export const narrowLayout = typeof window !== 'undefined' && window.matchMedia
+  ? window.matchMedia('(max-width: 720px)') : null;
 
 interface UiState {
   theme: 'light' | 'dark';
@@ -38,7 +40,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   theme: 'light',
   activeRibbonTab: 'draw', // По умолчанию вкладка "Рисование" как в скриншоте!
   isRibbonCollapsed: false,
-  isSidebarOpen: true,
+  isSidebarOpen: !narrowLayout?.matches,
   isZenMode: false,
   isSearchOpen: false,
   isExportOpen: false,
@@ -64,7 +66,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   toggleRibbonCollapsed: () => set((s) => ({ isRibbonCollapsed: !s.isRibbonCollapsed })),
   toggleSidebar: () => set((s) => ({ isSidebarOpen: !s.isSidebarOpen })),
   toggleZenMode: () => set((s) => ({ isZenMode: !s.isZenMode })),
-  setSearchOpen: (isSearchOpen) => set({ isSearchOpen }),
+  setSearchOpen: (isSearchOpen) => set({ isSearchOpen, ...(isSearchOpen && narrowLayout?.matches && { isSidebarOpen: false }) }),
   setExportOpen: (isExportOpen) => set({ isExportOpen }),
   setSettingsOpen: (isSettingsOpen) => set({ isSettingsOpen }),
   setCloudSettingsOpen: (isCloudSettingsOpen) => set({ isCloudSettingsOpen }),

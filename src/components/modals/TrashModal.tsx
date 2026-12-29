@@ -1,76 +1,60 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Trash2, RotateCcw, X, Folder, FileText } from 'lucide-react';
 import { useUiStore } from '../../store/useUiStore';
 import { useNotebookStore } from '../../store/useNotebookStore';
-import { Section, Page } from '../../types/notebook';
+import type { TrashItems } from '../../db/storage';
+import './navigation.css';
 
 export const TrashModal: React.FC = () => {
-  const { isTrashOpen, setTrashOpen } = useUiStore();
-  const {
-    getTrashItems,
-    restoreSection,
-    permanentDeleteSection,
-    restorePage,
-    permanentDeletePage,
-  } = useNotebookStore();
+  const isOpen = useUiStore(state => state.isTrashOpen);
+  return isOpen ? <TrashDialog /> : null;
+};
 
-  const [trashSections, setTrashSections] = useState<Section[]>([]);
-  const [trashPages, setTrashPages] = useState<Page[]>([]);
+function TrashDialog() {
+  const close = useUiStore(state => state.setTrashOpen);
+  const { getTrashItems, restoreSection, restorePage, purgeTrash } = useNotebookStore.getState();
+  const [items, setItems] = useState<TrashItems>({ sections: [], pages: [] });
+  const { sections: trashSections, pages: trashPages } = items;
   const [activeTab, setActiveTab] = useState<'all' | 'sections' | 'pages'>('all');
-  const [isLoading, setIsLoading] = useState(false);
-
-  const fetchTrash = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const items = await getTrashItems();
-      setTrashSections(items.sections);
-      setTrashPages(items.pages);
-    } catch (err) {
-      console.error('Failed to load trash:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [getTrashItems]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    if (isTrashOpen) {
-      fetchTrash();
+    let current = true;
+    void getTrashItems()
+      .then(rows => { if (current) setItems(rows); })
+      .catch(() => { if (current) setError('Не удалось открыть корзину. Закройте её и попробуйте ещё раз.'); })
+      .finally(() => { if (current) setIsLoading(false); });
+    return () => { current = false; };
+  }, [getTrashItems]);
+
+  const perform = async (action: () => Promise<void>) => {
+    if (isLoading) return;
+    setIsLoading(true);
+    setError('');
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось изменить корзину.');
     }
-  }, [isTrashOpen, fetchTrash]);
-
-  if (!isTrashOpen) return null;
-
-  const handleRestoreSection = async (id: string) => {
-    await restoreSection(id);
-    await fetchTrash();
+    try {
+      setItems(await getTrashItems());
+    } catch {
+      setError('Не удалось обновить корзину. Закройте её и попробуйте ещё раз.');
+      setItems({ sections: [], pages: [] });
+    } finally { setIsLoading(false); }
   };
 
-  const handlePermanentDeleteSection = async (id: string) => {
-    await permanentDeleteSection(id);
-    await fetchTrash();
-  };
-
-  const handleRestorePage = async (id: string) => {
-    await restorePage(id);
-    await fetchTrash();
-  };
-
-  const handlePermanentDeletePage = async (id: string) => {
-    await permanentDeletePage(id);
-    await fetchTrash();
-  };
-
-  const handleEmptyAll = async () => {
-    for (const sec of trashSections) {
-      await permanentDeleteSection(sec.id);
+  const askDelete = (selection: TrashItems, question: string) => {
+    if (!isLoading && window.confirm(question + '\nВосстановить из корзины будет невозможно.')) {
+      void perform(() => purgeTrash(selection));
     }
-    for (const pg of trashPages) {
-      await permanentDeletePage(pg.id);
-    }
-    await fetchTrash();
   };
 
+  const handleEmptyAll = () => askDelete(items,
+    `Очистить всю корзину? Будут удалены разделы (${trashSections.length}) и страницы (${trashPages.length}).`);
   const totalCount = trashSections.length + trashPages.length;
+  const dismiss = () => { if (!isLoading) close(false); };
 
   const formatDate = (timestamp?: number | null) => {
     if (!timestamp) return '';
@@ -83,8 +67,10 @@ export const TrashModal: React.FC = () => {
   };
 
   return (
-    <div className="modal-backdrop" onClick={() => setTrashOpen(false)}>
-      <div className="modal-content trash-modal" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" onClick={dismiss}>
+      <div className="modal-content trash-modal" role="dialog" aria-modal="true" aria-label="Корзина"
+        onKeyDown={e => { if (e.key === 'Escape') dismiss(); }}
+        onClick={(e) => e.stopPropagation()}>
         {/* Шапка модального окна */}
         <div className="modal-header">
           <div className="trash-modal-title-group">
@@ -94,7 +80,8 @@ export const TrashModal: React.FC = () => {
           </div>
           <button
             className="modal-close-btn"
-            onClick={() => setTrashOpen(false)}
+            autoFocus
+            onClick={dismiss}
             title="Закрыть"
           >
             <X size={16} />
@@ -125,7 +112,7 @@ export const TrashModal: React.FC = () => {
           </div>
 
           {totalCount > 0 && (
-            <button className="btn-empty-trash" onClick={handleEmptyAll}>
+            <button className="btn-empty-trash" disabled={isLoading} onClick={handleEmptyAll}>
               <Trash2 size={13} />
               <span>Очистить корзину</span>
             </button>
@@ -133,10 +120,11 @@ export const TrashModal: React.FC = () => {
         </div>
 
         {/* Тело корзины */}
-        <div className="modal-body trash-body">
+        <div className="modal-body trash-body" aria-busy={isLoading}>
+          {error && <p role="alert">{error}</p>}
           {isLoading ? (
             <div className="trash-loading">Загрузка удаленных элементов...</div>
-          ) : totalCount === 0 ? (
+          ) : error && !totalCount ? null : totalCount === 0 ? (
             <div className="trash-empty-state">
               <div className="trash-empty-icon-wrapper">
                 <Trash2 size={36} />
@@ -148,6 +136,8 @@ export const TrashModal: React.FC = () => {
             </div>
           ) : (
             <div className="trash-items-list">
+              {((activeTab === 'pages' && !trashPages.length) || (activeTab === 'sections' && !trashSections.length)) &&
+                <p className="trash-empty-subtitle">В этой категории нет удалённых записей.</p>}
               {/* Разделы */}
               {(activeTab === 'all' || activeTab === 'sections') &&
                 trashSections.map((sec) => (
@@ -161,7 +151,7 @@ export const TrashModal: React.FC = () => {
                         <span className="trash-item-title">{sec.title}</span>
                         {sec.deletedAt && (
                           <span className="trash-item-date">
-                            Удалено: {formatDate(sec.deletedAt)}
+                            {formatDate(sec.deletedAt)} · Страниц в корзине {trashPages.filter(pg => pg.sectionId === sec.id).length}
                           </span>
                         )}
                       </div>
@@ -170,7 +160,7 @@ export const TrashModal: React.FC = () => {
                     <div className="trash-item-actions">
                       <button
                         className="trash-action-btn restore"
-                        onClick={() => handleRestoreSection(sec.id)}
+                        onClick={() => perform(() => restoreSection(sec.id))}
                         title="Восстановить раздел"
                       >
                         <RotateCcw size={14} />
@@ -178,7 +168,10 @@ export const TrashModal: React.FC = () => {
                       </button>
                       <button
                         className="trash-action-btn permanent-delete"
-                        onClick={() => handlePermanentDeleteSection(sec.id)}
+                        onClick={() => {
+                          const pages = trashPages.filter(pg => pg.sectionId === sec.id);
+                          askDelete({ sections: [sec], pages }, `Удалить раздел «${sec.title}» и все его страницы (${pages.length}) навсегда?`);
+                        }}
                         title="Удалить навсегда"
                       >
                         <Trash2 size={14} />
@@ -201,7 +194,8 @@ export const TrashModal: React.FC = () => {
                         <span className="trash-item-title">{pg.title}</span>
                         {pg.deletedAt && (
                           <span className="trash-item-date">
-                            Удалено: {formatDate(pg.deletedAt)}
+                            {formatDate(pg.deletedAt)}
+                            {trashSections.some(s => s.id === pg.sectionId) && ' · Раздел тоже восстановится'}
                           </span>
                         )}
                       </div>
@@ -210,7 +204,7 @@ export const TrashModal: React.FC = () => {
                     <div className="trash-item-actions">
                       <button
                         className="trash-action-btn restore"
-                        onClick={() => handleRestorePage(pg.id)}
+                        onClick={() => perform(() => restorePage(pg.id))}
                         title="Восстановить страницу"
                       >
                         <RotateCcw size={14} />
@@ -218,7 +212,7 @@ export const TrashModal: React.FC = () => {
                       </button>
                       <button
                         className="trash-action-btn permanent-delete"
-                        onClick={() => handlePermanentDeletePage(pg.id)}
+                        onClick={() => askDelete({ sections: [], pages: [pg] }, `Удалить страницу «${pg.title}» навсегда?`)}
                         title="Удалить навсегда"
                       >
                         <Trash2 size={14} />
@@ -233,4 +227,4 @@ export const TrashModal: React.FC = () => {
       </div>
     </div>
   );
-};
+}

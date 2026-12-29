@@ -27,7 +27,7 @@ const server = await createServer({ server:{host:'127.0.0.1',port:0}, plugins:[{
 }]});
 let browser;
 try {
-  await server.listen(); browser=await chromium.launch({headless:true});
+  await server.listen(); browser=await chromium.launch({headless:true, channel:process.env.NOTES_BROWSER_CHANNEL || undefined});
   const context=await browser.newContext({viewport:{width:1200,height:800}});
   await context.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
   await context.route('**/src/db/storage.ts*',route=>route.fulfill({contentType:'application/javascript',body:`
@@ -104,6 +104,17 @@ try {
       return expected.every((byte,i)=>byte===got[i]);
     }),true,'incremental layer must match a full redraw pixel for pixel');
   };
+  await matchFullDraw();
+  // Exercise an actual incremental append with distinct, non-overlapping
+  // geometry as well as duplicate paths, which require a full redraw on GPU.
+  await page.evaluate(()=>{
+    const state=window.store.getState(), first=state.strokes[0];
+    state.addStroke({...first, id:crypto.randomUUID(), createdAt:Date.now(),
+      points:first.points.map(p=>({...p,y:p.y+80})),
+      bounds:{...first.bounds,minY:first.bounds.minY+80,maxY:first.bounds.maxY+80}});
+  });
+  await matchFullDraw();
+  await page.evaluate(()=>window.stack.undo());
   await matchFullDraw();
   for(const tool of ['pen','highlighter','pen']) {
     await page.evaluate(tool=>{

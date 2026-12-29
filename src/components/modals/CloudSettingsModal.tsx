@@ -6,9 +6,9 @@ import {
   Database,
   RefreshCw,
   CheckCircle,
+  Clock3,
   AlertCircle,
   Cloud,
-  ShieldCheck,
   User,
 } from 'lucide-react';
 import { useUser } from '@clerk/clerk-react';
@@ -16,18 +16,21 @@ import { useSyncStore, syncEngine } from '../../services/sync/syncEngine';
 import { useUiStore } from '../../store/useUiStore';
 import { SyncProviderType } from '../../services/sync/types';
 import { claimUnownedOutbox } from '../../services/sync/outbox';
-import { isSyncOwner } from '../../services/sync/outboxContext';
+import { hasPersonalWorkspace, isSyncOwner } from '../../services/sync/outboxContext';
 import type { ConflictSummary } from '../../services/sync/conflicts';
 
 export const CloudSettingsModal: React.FC = () => {
   const { isCloudSettingsOpen, setCloudSettingsOpen } = useUiStore();
-  const { providerType, setProviderType, status, lastSyncedAt, errorMessage } = useSyncStore();
+  const { providerType, setProviderType, status, lastSyncedAt, errorMessage, pendingCount } = useSyncStore();
   const { isSignedIn, user } = useUser();
   const [isManualSyncing, setIsManualSyncing] = useState(false);
   const [syncSuccessMsg, setSyncSuccessMsg] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<ConflictSummary[]>([]);
   const [conflictError, setConflictError] = useState<string | null>(null);
   const [conflictHistory, setConflictHistory] = useState<string[]>([]);
+  useEffect(() => {
+    if (status !== 'synced' || !isCloudSettingsOpen) setSyncSuccessMsg(null);
+  }, [status, isCloudSettingsOpen, providerType]);
   useEffect(() => {
     let current = true;
     setConflicts([]); setConflictError(null); setConflictHistory([]);
@@ -41,6 +44,7 @@ export const CloudSettingsModal: React.FC = () => {
   }, [isCloudSettingsOpen, providerType, isSignedIn, user?.id, errorMessage]);
 
   if (!isCloudSettingsOpen) return null;
+  const personalOffline = !isSignedIn && hasPersonalWorkspace();
 
   const handleProviderChange = (type: SyncProviderType) => {
     setProviderType(type);
@@ -64,7 +68,7 @@ export const CloudSettingsModal: React.FC = () => {
     try {
       const stats = await syncEngine.syncAll();
       setConflicts(await syncEngine.getConflicts());
-      if (useSyncStore.getState().errorMessage) return;
+      if (useSyncStore.getState().status !== 'synced') return;
       const pushedTotal = stats.pushed.notebooks + stats.pushed.sections + stats.pushed.pages;
       const pushedElem = stats.pushed.elements || 0;
       const pulledTotal = stats.pulled.notebooks + stats.pulled.sections + stats.pulled.pages;
@@ -100,7 +104,7 @@ export const CloudSettingsModal: React.FC = () => {
     setIsManualSyncing(true);
     setSyncSuccessMsg(null);
     try {
-      await claimUnownedOutbox({ provider: providerType, userId });
+      await claimUnownedOutbox({ provider: providerType, userId }, true);
       await syncEngine.syncAll();
     } catch (error) {
       useSyncStore.getState().setError(error instanceof Error ? error.message : 'Не удалось отправить локальные правки');
@@ -151,16 +155,18 @@ export const CloudSettingsModal: React.FC = () => {
             </div>
             <div className="user-status-details">
               <div className="user-status-name">
-                {isSignedIn ? user?.fullName || user?.username || 'Авторизованный пользователь' : 'Гостевой режим'}
+                {isSignedIn ? user?.fullName || user?.username || 'Авторизованный пользователь'
+                  : personalOffline ? 'Личные записи без сети' : 'Гостевой режим'}
               </div>
               <div className="user-status-sub">
                 {isSignedIn ? (
-                  <span className="text-success">
-                    <ShieldCheck size={13} className="inline-icon" /> Синхронизация между устройствами активна
+                  <span className="text-muted">
+                    {providerType === 'local' ? 'Выбран локальный режим' : 'Можно синхронизировать заметки между устройствами'}
                   </span>
                 ) : (
                   <span className="text-muted">
-                    Все заметки сохраняются в браузере (IndexedDB). Войдите для синхронизации.
+                    {personalOffline ? 'Изменения сохраняются в этом браузере. Для синхронизации понадобится подтвердить вход.'
+                      : 'Записи остаются в этом браузере. После входа их можно скопировать в аккаунт через настройки.'}
                   </span>
                 )}
               </div>
@@ -168,12 +174,15 @@ export const CloudSettingsModal: React.FC = () => {
           </div>
 
           {/* Выбор провайдера */}
-          <div className="cloud-section-title">Выберите хранилище данных:</div>
+          {isSignedIn && <>
+          <div className="cloud-section-title">Хранилище данных</div>
 
           <div className="cloud-providers-list">
             {/* 1. Локально */}
-            <div
+            <button type="button"
               className={`cloud-provider-card ${providerType === 'local' ? 'selected' : ''}`}
+              aria-pressed={providerType === 'local'}
+              disabled={isManualSyncing || status === 'syncing'}
               onClick={() => handleProviderChange('local')}
             >
               <div className="provider-icon-wrapper local">
@@ -185,14 +194,16 @@ export const CloudSettingsModal: React.FC = () => {
                   {providerType === 'local' && <span className="active-pill">Активно</span>}
                 </div>
                 <p className="provider-desc">
-                  100% приватность. Данные не покидают браузер, работают моментально без интернета и без аккаунта.
+                  Правки сохраняются в этом профиле браузера. Чтобы перенести записи, сделайте копию JSON через меню «Файл».
                 </p>
               </div>
-            </div>
+            </button>
 
             {/* 2. Turso */}
-            <div
+            <button type="button"
               className={`cloud-provider-card ${providerType === 'turso' ? 'selected' : ''}`}
+              aria-pressed={providerType === 'turso'}
+              disabled={isManualSyncing || status === 'syncing'}
               onClick={() => handleProviderChange('turso')}
             >
               <div className="provider-icon-wrapper turso">
@@ -205,14 +216,16 @@ export const CloudSettingsModal: React.FC = () => {
                   {providerType === 'turso' && <span className="active-pill">Активно</span>}
                 </div>
                 <p className="provider-desc">
-                  Ультрабыстрый бессерверный SQLite. Мгновенная синхронизация без задержек, стабильно работает во всех сетях и регионах.
+                  Изменения отправляются после паузы в работе. Перед переходом на другое устройство дождитесь подтверждения.
                 </p>
               </div>
-            </div>
+            </button>
 
             {/* 3. Supabase */}
-            <div
+            <button type="button"
               className={`cloud-provider-card ${providerType === 'supabase' ? 'selected' : ''}`}
+              aria-pressed={providerType === 'supabase'}
+              disabled={isManualSyncing || status === 'syncing'}
               onClick={() => handleProviderChange('supabase')}
             >
               <div className="provider-icon-wrapper supabase">
@@ -224,18 +237,20 @@ export const CloudSettingsModal: React.FC = () => {
                   {providerType === 'supabase' && <span className="active-pill">Активно</span>}
                 </div>
                 <p className="provider-desc">
-                  Реляционная база Postgres. Внимание: в некоторых сетях РФ домены Supabase могут блокироваться провайдерами (ошибка соединения / TLS). Для стабильной работы без VPN рекомендуется Turso.
+                  Синхронизация через PostgreSQL. Нужен настроенный проект Supabase и доступ к сети.
                 </p>
               </div>
-            </div>
+            </button>
           </div>
 
+          </>}
+
           {/* Индикатор статуса и ручной запуск */}
-          {providerType !== 'local' && (
+          {providerType !== 'local' && isSignedIn && (
             <div className="cloud-sync-footer">
               <div className="sync-info-row">
                 <span className="sync-info-label">Статус:</span>
-                <span className={`sync-status-indicator ${status}`}>
+                <span role="status" className={`sync-status-indicator ${status}`}>
                   {status === 'syncing' ? (
                     <>
                       <RefreshCw size={14} className="spinning" /> Синхронизация…
@@ -243,6 +258,10 @@ export const CloudSettingsModal: React.FC = () => {
                   ) : status === 'error' ? (
                     <>
                       <AlertCircle size={14} /> Ошибка синхронизации
+                    </>
+                  ) : status !== 'synced' || pendingCount ? (
+                    <>
+                      <Clock3 size={14} /> {status === 'offline' ? 'Нет сети' : status === 'idle' ? 'Подключение' : 'Ожидание отправки'}
                     </>
                   ) : (
                     <>
@@ -252,10 +271,12 @@ export const CloudSettingsModal: React.FC = () => {
                 </span>
                 {lastSyncedAt && (
                   <span className="sync-time">
-                    (посл: {new Date(lastSyncedAt).toLocaleTimeString()})
+                    Последнее подтверждение {new Date(lastSyncedAt).toLocaleString('ru-RU')}
                   </span>
                 )}
               </div>
+
+              {pendingCount > 0 && <p>Ожидают отправки: {pendingCount}</p>}
 
               {errorMessage && (
                 <div className="sync-error-banner">
@@ -266,7 +287,7 @@ export const CloudSettingsModal: React.FC = () => {
 
               {errorMessage?.includes('сделанные до входа') && (
                 <button className="btn-sync-now" disabled={isManualSyncing} onClick={handleClaimDrafts}>
-                  Отправить правки до входа в аккаунт {user?.primaryEmailAddress?.emailAddress || user?.username || user?.id}
+                  Отправить все правки до входа в {providerType === 'turso' ? 'Turso' : 'Supabase'} для {user?.primaryEmailAddress?.emailAddress || user?.username || user?.id}
                 </button>
               )}
 
@@ -286,7 +307,7 @@ export const CloudSettingsModal: React.FC = () => {
               </div>}
               {conflictHistory.length > 0 && <details><summary>Сохранённые варианты названий</summary><ul>{conflictHistory.map((title, index) => <li key={index}>{title}</li>)}</ul></details>}
 
-              {syncSuccessMsg && (
+              {syncSuccessMsg && status === 'synced' && (
                 <div className="sync-success-banner">
                   <CheckCircle size={14} />
                   <span>{syncSuccessMsg}</span>

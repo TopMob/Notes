@@ -10,7 +10,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { useNotebookStore } from '../../store/useNotebookStore';
-import { useUiStore } from '../../store/useUiStore';
+import { narrowLayout, useUiStore } from '../../store/useUiStore';
 import { SectionsList } from './SectionsList';
 import { PagesList } from './PagesList';
 
@@ -22,6 +22,12 @@ export const Sidebar: React.FC = () => {
   const [newTitle, setNewTitle] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onResize = () => useUiStore.setState({ isSidebarOpen: !narrowLayout?.matches });
+    narrowLayout?.addEventListener('change', onResize);
+    return () => narrowLayout?.removeEventListener('change', onResize);
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -74,7 +80,7 @@ export const Sidebar: React.FC = () => {
         <button
           className="sidebar-icon-shortcut"
           onClick={() => setSearchOpen(true)}
-          title="Поиск по заметкам"
+          title="Поиск заметок (Ctrl+K)"
         >
           <Search size={16} />
         </button>
@@ -86,7 +92,9 @@ export const Sidebar: React.FC = () => {
   }
 
   return (
-    <aside className="app-sidebar">
+    <>
+    <button className="sidebar-scrim" tabIndex={-1} aria-label="Закрыть список страниц" onClick={toggleSidebar} />
+    <aside id="notebook-sidebar" className="app-sidebar">
       {/* Шапка сайдбара */}
       <div className="sidebar-header">
         <div className="sidebar-header-left" ref={menuRef}>
@@ -183,7 +191,7 @@ export const Sidebar: React.FC = () => {
           <button
             className="sidebar-action-btn"
             onClick={() => setSearchOpen(true)}
-            title="Поиск заметок"
+            title="Поиск заметок (Ctrl+K)"
           >
             <Search size={16} />
           </button>
@@ -203,5 +211,6 @@ export const Sidebar: React.FC = () => {
         <PagesList />
       </div>
     </aside>
+    </>
   );
 };

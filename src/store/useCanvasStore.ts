@@ -18,6 +18,7 @@ import {
 } from '../db/storage';
 import { SpatialIndex } from '../canvas/engine/SpatialIndex';
 import { globalCommandStack } from '../canvas/history/CommandStack';
+import { recordAssetHistory, resetAssetHistory } from '../db/assetHistory';
 
 interface PageDirtyTracker {
   strokesPut: Map<string, Stroke>;
@@ -38,6 +39,10 @@ const pageLeaveListeners = new Set<() => void>();
 export function registerCanvasPageLeave(listener: () => void): () => void {
   pageLeaveListeners.add(listener);
   return () => { pageLeaveListeners.delete(listener); };
+}
+
+export function finishPageInteraction() {
+  for (const listener of pageLeaveListeners) listener();
 }
 
 function restoreDirty(pageId: string, failed: PageDirtyTracker) {
@@ -123,7 +128,7 @@ interface CanvasState {
   setCamera: (camera: Camera | ((prev: Camera) => Camera)) => void;
   setBackground: (bg: CanvasBackground) => void;
 
-  loadPage: (pageId: string, initialCamera?: Camera, initialBg?: CanvasBackground) => Promise<void>;
+  loadPage: (pageId: string | null, initialCamera?: Camera, initialBg?: CanvasBackground) => Promise<void>;
 
   addStroke: (stroke: Stroke) => void;
   removeStroke: (strokeId: string) => void;
@@ -139,9 +144,10 @@ interface CanvasState {
   updateSelectedShapesColor: (color: string) => void;
 
   addTextBlock: (block: TextBlock) => void;
+  editText: (id: string, html: string | null, finish?: boolean) => void;
   updateTextBlock: (id: string, updates: Partial<TextBlock>) => void;
   updateTextBlockWithHistory: (id: string, updates: Partial<TextBlock>, description?: string) => void;
-  removeTextBlock: (id: string, skipHistory?: boolean) => void;
+  removeTextBlock: (id: string) => void;
   restoreStrokesWithDirty: (strokes: Stroke[]) => void;
 
   // Настройки пера и палитры
@@ -161,6 +167,8 @@ interface CanvasState {
   // Измеренная высота текстовых блоков для хитбокса
   textBlockHeights: Record<string, number>;
   setTextBlockHeight: (id: string, height: number) => void;
+  setTextBlockHeights: (heights: Map<string, number>) => void;
+  setTextViewportWidth: (pixels: number) => void;
 
   setSelection: (strokeIds: string[], shapeIds: string[], textBlockIds: string[]) => void;
   clearSelection: () => void;
@@ -185,6 +193,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
   let pageLoadSequence = 0;
   let editSequence = 0;
   let interactionPageId: string | null = null;
+  let viewportWidth = 0;
+  // Keep one command per editing session. A different command, undo, redo or a
+  // page change always ends the session. Individual input events still persist.
+  let typing: { id: string; after: TextBlock | null } | null = null;
+  globalCommandStack.subscribe(() => { typing = null; });
   const spatialIndex = new SpatialIndex();
 
   /**
@@ -295,6 +308,61 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     }, 2000));
   };
 
+  const placeTextBlock = (block: TextBlock): TextBlock => {
+    if (!viewportWidth || viewportWidth > 680) return block;
+    const { x, zoom } = get().camera;
+    const padding = 12;
+    const left = x + (padding - viewportWidth / 2) / zoom;
+    const right = x + (viewportWidth / 2 - padding) / zoom;
+    const minWidth = Math.min(block.width, 160 / zoom, right - left);
+    const start = Math.ceil(Math.max(left, Math.min(block.x, right - minWidth)));
+    const width = Math.max(24, Math.min(block.width, Math.floor(right - start)));
+    return { ...block, x: start, width };
+  };
+
+  // Updating an existing text session changes just its content. Position and
+  // width may have been modified independently of that command.
+  const applyText = (id: string, value: TextBlock | null) => {
+    const { currentPageId, textBlocks, selectedTextBlockIds } = get();
+    if (!currentPageId || (value && value.pageId !== currentPageId)) return;
+    const exists = textBlocks.some(block => block.id === id);
+    if (value && exists) {
+      get().updateTextBlock(id, { contentHTML: value.contentHTML });
+      return;
+    }
+    if (!value && !exists) return;
+    const dirty = getOrCreateDirty(currentPageId);
+    if (value) {
+      recordAssetHistory([value]);
+      set({ textBlocks: [...textBlocks, value] });
+      dirty.textBlocksPut.set(id, value);
+      dirty.textBlocksDelete.delete(id);
+    } else {
+      set({
+        textBlocks: textBlocks.filter(block => block.id !== id),
+        selectedTextBlockIds: selectedTextBlockIds.filter(selected => selected !== id),
+      });
+      dirty.textBlocksDelete.add(id);
+      dirty.textBlocksPut.delete(id);
+    }
+    scheduleSave(currentPageId);
+  };
+
+  const textCommand = (id: string, before: TextBlock | null, after: TextBlock | null, description: string) => {
+    const edit = { id, after };
+    globalCommandStack.execute({
+      execute: () => applyText(id, edit.after),
+      undo: () => {
+        // A newly inserted block may also have been changed by a direct tool
+        // update. Restore its last real state on redo, never the empty template.
+        if (!before) edit.after = get().textBlocks.find(block => block.id === id) ?? edit.after;
+        applyText(id, before);
+      },
+      description,
+    });
+    return edit;
+  };
+
   return {
     canUndo: false,
     canRedo: false,
@@ -373,10 +441,17 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     shapes: [],
     textBlocks: [],
     textBlockHeights: {},
-    setTextBlockHeight: (id, height) =>
-      set((state) => state.textBlockHeights[id] === height ? state : ({
-        textBlockHeights: { ...state.textBlockHeights, [id]: height },
-      })),
+    setTextViewportWidth: pixels => { viewportWidth = pixels; },
+    setTextBlockHeight: (id, height) => get().setTextBlockHeights(new Map([[id, height]])),
+    setTextBlockHeights: heights => set(state => {
+      let next: Record<string, number> | undefined;
+      for (const [id, height] of heights) {
+        if (state.textBlockHeights[id] === height) continue;
+        next ??= { ...state.textBlockHeights };
+        next[id] = height;
+      }
+      return next ? { textBlockHeights: next } : state;
+    }),
 
     selectedStrokeIds: [],
     selectedShapeIds: [],
@@ -429,19 +504,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       });
     },
 
-    loadPage: async (pageId: string, initialCamera?: Camera, initialBg?: CanvasBackground) => {
+    loadPage: async (pageId: string | null, initialCamera?: Camera, initialBg?: CanvasBackground) => {
       const sequence = ++pageLoadSequence;
       const prevPageId = get().currentPageId;
       // Finish the in-progress gesture on its original page before saving it.
-      for (const listener of pageLeaveListeners) listener();
+      finishPageInteraction();
       if (prevPageId) {
         // Принудительно сохраняем предыдущую страницу до переключения
         await flushSave(prevPageId);
       }
 
       const editsBeforeLoad = editSequence;
-      const { strokes, shapes, textBlocks } = await loadPageData(pageId);
-      if (sequence === pageLoadSequence && get().currentPageId === prevPageId) for (const listener of pageLeaveListeners) listener();
+      const { strokes, shapes, textBlocks } = pageId
+        ? await loadPageData(pageId)
+        : { strokes: [], shapes: [], textBlocks: [] };
+      if (sequence === pageLoadSequence && get().currentPageId === prevPageId) finishPageInteraction();
       if (sequence !== pageLoadSequence || get().currentPageId !== prevPageId) {
         throw new Error('Загрузка страницы заменена новым переходом');
       }
@@ -450,6 +527,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       }
 
       globalCommandStack.clear();
+      resetAssetHistory(textBlocks);
       spatialIndex.sync([...strokes, ...shapes]);
 
       set({
@@ -457,6 +535,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         strokes,
         shapes,
         textBlocks,
+        textBlockHeights: {},
         selectedStrokeIds: [],
         selectedShapeIds: [],
         selectedTextBlockIds: [],
@@ -846,124 +925,60 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       });
     },
 
-    addTextBlock: (block) => {
-      const pageId = get().currentPageId;
-      if (!pageId || block.pageId !== pageId) return;
-      globalCommandStack.execute({
-        execute: () => {
-          set((state) => {
-            if (state.textBlocks.some((b) => b.id === block.id)) return state;
-            return { textBlocks: [...state.textBlocks, block] };
-          });
-          if (pageId) {
-            const d = getOrCreateDirty(pageId);
-            d.textBlocksPut.set(block.id, block);
-            d.textBlocksDelete.delete(block.id);
-            scheduleSave(pageId);
-          }
-        },
-        undo: () => {
-          set((state) => ({
-            textBlocks: state.textBlocks.filter((b) => b.id !== block.id),
-          }));
-          if (pageId) {
-            const d = getOrCreateDirty(pageId);
-            d.textBlocksDelete.add(block.id);
-            d.textBlocksPut.delete(block.id);
-            scheduleSave(pageId);
-          }
-        },
-        description: 'Добавить заметку',
-      });
+    addTextBlock: block => {
+      if (!get().currentPageId || block.pageId !== get().currentPageId || get().textBlocks.some(b => b.id === block.id)) return;
+      const edit = textCommand(block.id, null, placeTextBlock(block), 'Добавить заметку');
+      if (!block.contentHTML) typing = edit;
+    },
+
+    editText: (id, html, finish = false) => {
+      const current = get().textBlocks.find(block => block.id === id);
+      if (!current) return;
+      if (current.contentHTML !== html) {
+        const after = html === null ? null : { ...current, contentHTML: html };
+        if (typing?.id === id) {
+          typing.after = after;
+          applyText(id, after);
+        } else {
+          typing = textCommand(id, current, after, 'Редактировать текст');
+        }
+      }
+      if (finish && typing?.id === id) typing = null;
     },
 
     updateTextBlock: (id, updates) => {
-      const previous = get().textBlocks.find(block => block.id === id);
-      if (!previous || (Object.keys(updates) as (keyof TextBlock)[]).every(key => previous[key] === updates[key])) return;
-      const pageId = get().currentPageId;
-      let updatedBlock: TextBlock | undefined;
-      set((state) => {
-        const nextBlocks = state.textBlocks.map((b) => {
-          if (b.id === id) {
-            updatedBlock = { ...b, ...updates };
-            return updatedBlock;
-          }
-          return b;
-        });
-        return { textBlocks: nextBlocks };
-      });
-      if (pageId && updatedBlock) {
-        const d = getOrCreateDirty(pageId);
-        d.textBlocksPut.set(id, updatedBlock);
-        d.textBlocksDelete.delete(id);
-        scheduleSave(pageId);
-      }
+      const { currentPageId, textBlocks } = get();
+      const index = textBlocks.findIndex(block => block.id === id);
+      if (!currentPageId || index < 0) return;
+      const previous = textBlocks[index];
+      if ((Object.keys(updates) as (keyof TextBlock)[]).every(key => previous[key] === updates[key])) return;
+
+      const updated = { ...previous, ...updates };
+      if (updates.contentHTML !== undefined) recordAssetHistory([updated]);
+      const next = textBlocks.slice();
+      next[index] = updated;
+      set({ textBlocks: next });
+      const dirty = getOrCreateDirty(currentPageId);
+      dirty.textBlocksPut.set(id, updated);
+      dirty.textBlocksDelete.delete(id);
+      scheduleSave(currentPageId);
     },
 
     updateTextBlockWithHistory: (id, updates, description = 'Изменение заметки') => {
-      const pageId = get().currentPageId;
-      const prevBlock = get().textBlocks.find((b) => b.id === id);
-      if (!prevBlock) return;
-      const nextBlock: TextBlock = { ...prevBlock, ...updates };
-
+      const previous = get().textBlocks.find(block => block.id === id);
+      if (!previous) return;
+      const original = Object.fromEntries((Object.keys(updates) as (keyof TextBlock)[])
+        .map(key => [key, previous[key]]));
       globalCommandStack.execute({
-        execute: () => {
-          set((state) => ({
-            textBlocks: state.textBlocks.map((b) => (b.id === id ? nextBlock : b)),
-          }));
-          if (pageId) {
-            const d = getOrCreateDirty(pageId);
-            d.textBlocksPut.set(id, nextBlock);
-            d.textBlocksDelete.delete(id);
-            scheduleSave(pageId);
-          }
-        },
-        undo: () => {
-          set((state) => ({
-            textBlocks: state.textBlocks.map((b) => (b.id === id ? prevBlock : b)),
-          }));
-          if (pageId) {
-            const d = getOrCreateDirty(pageId);
-            d.textBlocksPut.set(id, prevBlock);
-            d.textBlocksDelete.delete(id);
-            scheduleSave(pageId);
-          }
-        },
+        execute: () => get().updateTextBlock(id, updates),
+        undo: () => get().updateTextBlock(id, original),
         description,
       });
     },
 
-    removeTextBlock: (id) => {
-      const pageId = get().currentPageId;
-      const targetBlock = get().textBlocks.find((b) => b.id === id);
-      if (!targetBlock) return;
-
-      globalCommandStack.execute({
-        execute: () => {
-          set((state) => ({
-            textBlocks: state.textBlocks.filter((b) => b.id !== id),
-          }));
-          if (pageId) {
-            const d = getOrCreateDirty(pageId);
-            d.textBlocksDelete.add(id);
-            d.textBlocksPut.delete(id);
-            scheduleSave(pageId);
-          }
-        },
-        undo: () => {
-          set((state) => {
-            if (state.textBlocks.some((b) => b.id === targetBlock.id)) return state;
-            return { textBlocks: [...state.textBlocks, targetBlock] };
-          });
-          if (pageId) {
-            const d = getOrCreateDirty(pageId);
-            d.textBlocksPut.set(targetBlock.id, targetBlock);
-            d.textBlocksDelete.delete(targetBlock.id);
-            scheduleSave(pageId);
-          }
-        },
-        description: 'Удалить текстовый блок',
-      });
+    removeTextBlock: id => {
+      const current = get().textBlocks.find(block => block.id === id);
+      if (current) textCommand(id, current, null, 'Удалить текстовый блок');
     },
 
     setSelection: (strokeIds, shapeIds, textBlockIds) => {

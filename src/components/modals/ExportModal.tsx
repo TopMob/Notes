@@ -10,6 +10,27 @@ import { useUiStore } from '../../store/useUiStore';
 import { drawStrokeToCanvas } from '../../canvas/stroke/freehand';
 import { drawShapeToCanvas } from '../../canvas/stroke/shapes';
 
+// Opening the export dialog also mounts offscreen text. Measure actual layout
+// in world units after fonts and embedded originals are ready. A table can
+// extend beyond its container without changing the wrap width of adjacent text.
+async function exportLayout() {
+  const nodes = [...document.querySelectorAll<HTMLElement>('.dom-text-overlay [data-text-block-id]')];
+  await Promise.all(nodes.flatMap(node => [...node.querySelectorAll<HTMLImageElement>('img[data-asset-id]')].map(async image => {
+    const url = await assetManager.getOrLoadUrl(image.dataset.assetId!);
+    if (!url) throw new Error('Не удалось загрузить изображение для экспорта.');
+    if (image.src !== url) image.src = url;
+    await image.decode();
+  })));
+  await document.fonts.ready;
+  return new Map(nodes.map(node => {
+    const content = node.querySelector<HTMLElement>('.text-block-content')!;
+    return [node.dataset.textBlockId!, {
+      width: Math.max(content.offsetWidth, content.scrollWidth),
+      height: Math.max(content.offsetHeight, content.scrollHeight),
+    }];
+  }));
+}
+
 export const ExportModal: React.FC = () => {
   const { isExportOpen, setExportOpen } = useUiStore();
   const { strokes, shapes, textBlocks, background, textBlockHeights } = useCanvasStore(useShallow(state => ({
@@ -40,6 +61,11 @@ export const ExportModal: React.FC = () => {
           const id = img.getAttribute('data-asset-id'); if (id) releases.push(assetManager.retain(id));
         }
       }
+      const layout = await exportLayout();
+      const blockSizes = new Map(textBlocks.map(tb => [tb.id, {
+        width: Math.max(tb.width || 300, layout.get(tb.id)?.width ?? 0),
+        height: layout.get(tb.id)?.height || textBlockHeights[tb.id] || tb.height || 120,
+      }]));
       let minX = Infinity;
       let minY = Infinity;
       let maxX = -Infinity;
@@ -60,11 +86,11 @@ export const ExportModal: React.FC = () => {
       }
 
       for (const tb of textBlocks) {
-        const h = textBlockHeights[tb.id] || tb.height || 100;
+        const { width, height } = blockSizes.get(tb.id)!;
         minX = Math.min(minX, tb.x);
         minY = Math.min(minY, tb.y);
-        maxX = Math.max(maxX, tb.x + tb.width);
-        maxY = Math.max(maxY, tb.y + h);
+        maxX = Math.max(maxX, tb.x + width);
+        maxY = Math.max(maxY, tb.y + height);
       }
 
       if (minX === Infinity) {
@@ -172,8 +198,7 @@ export const ExportModal: React.FC = () => {
 
         // 5. Отрисовка текстовых блоков с поддержкой таблиц, KaTeX и стилей через foreignObject
         for (const tb of textBlocks) {
-          const blockWidth = tb.width || 300;
-          const blockHeight = textBlockHeights[tb.id] || tb.height || 120;
+          const { width: blockWidth, height: blockHeight } = blockSizes.get(tb.id)!;
           if (tb.x > tileMaxX || tb.x + blockWidth < tileMinX || tb.y > tileMaxY || tb.y + blockHeight < tileMinY) continue;
           const template = document.createElement('template'); template.innerHTML = tb.contentHTML;
           for (const image of template.content.querySelectorAll<HTMLImageElement>('img[data-asset-id]')) {
@@ -189,18 +214,26 @@ export const ExportModal: React.FC = () => {
               reader.readAsDataURL(blob);
             });
           }
+          if (tb.contentHTML.includes('data-latex')) {
+            const { renderFormulaInto } = await import('../../utils/formulaRendering');
+            for (const formula of template.content.querySelectorAll('.katex-rendered-block[data-latex]')) {
+              renderFormulaInto(formula, formula.getAttribute('data-latex')!);
+            }
+          }
           const markup = [...template.content.childNodes].map(node => new XMLSerializer().serializeToString(node)).join('');
 
           const svgDoc = `
             <svg xmlns="http://www.w3.org/2000/svg" width="${tile.width}" height="${tile.height}" viewBox="${tileMinX - tb.x} ${tileMinY - tb.y} ${tile.width} ${tile.height}">
               <foreignObject width="${blockWidth}" height="${blockHeight}">
-                <div xmlns="http://www.w3.org/1999/xhtml" style="font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 16px; line-height: 1.5; color: #201f1e; word-break: break-word;">
+                <div xmlns="http://www.w3.org/1999/xhtml" style="width: ${tb.width || 300}px; font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 16px; line-height: 1.5; color: #201f1e; word-break: break-word;">
                   <style>
                     .onenote-table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 0.95em; border: 1px solid #edebe9; table-layout: fixed; }
                     .onenote-table th { background: #f3f2f1; font-weight: 600; padding: 6px 10px; border: 1px solid #edebe9; text-align: left; }
                     .onenote-table td { padding: 6px 10px; border: 1px solid #edebe9; }
                     .onenote-callout { margin: 8px 0; padding: 8px 12px; background: rgba(119, 25, 170, 0.06); border-left: 4px solid #7719aa; font-size: 0.95em; border-radius: 0 4px 4px 0; }
                     .katex { font-size: 1.1em; line-height: 1.2; }
+                    /* The isolated SVG has no KaTeX webfonts. Use its native MathML branch. */
+                    .katex-html { display: none; }
                     p { margin: 0 0 6px 0; }
                     ul, ol { margin: 4px 0; padding-left: 20px; }
                   </style>

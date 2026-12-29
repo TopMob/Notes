@@ -5,7 +5,7 @@ import type { GuardedOperation } from './revisionState';
 
 export type SyncProviderType = 'local' | 'turso' | 'supabase';
 
-export type SyncStatus = 'synced' | 'syncing' | 'offline' | 'error';
+export type SyncStatus = 'idle' | 'pending' | 'synced' | 'syncing' | 'offline' | 'error';
 
 export interface SyncPayload {
   notebooks?: Notebook[];

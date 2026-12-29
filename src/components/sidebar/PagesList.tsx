@@ -1,7 +1,7 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { Plus, MoreVertical, Trash2, Edit2 } from 'lucide-react';
 import { useNotebookStore } from '../../store/useNotebookStore';
-import { useUiStore } from '../../store/useUiStore';
+import { narrowLayout, useUiStore } from '../../store/useUiStore';
 import { Page } from '../../types/notebook';
 import { PopoverMenu } from '../common/PopoverMenu';
 
@@ -25,6 +25,7 @@ export const PagesList: React.FC = () => {
 
   const handleAddPage = async () => {
     await addPage();
+    if (narrowLayout?.matches) useUiStore.setState({ isSidebarOpen: false });
   };
 
   const handleStartRename = (page: Page) => {
@@ -66,7 +67,12 @@ export const PagesList: React.FC = () => {
             <div
               key={page.id}
               className={`page-item ${isActive ? 'active' : ''} ${isMenuOpen ? 'menu-open' : ''} ${isEditing ? 'editing' : ''}`}
-              onClick={() => selectPage(page)}
+              onClick={async () => {
+                await selectPage(page);
+                if (narrowLayout?.matches && useNotebookStore.getState().activePage?.id === page.id) {
+                  useUiStore.setState({ isSidebarOpen: false });
+                }
+              }}
               onDoubleClick={() => handleStartRename(page)}
             >
               {isEditing ? (
