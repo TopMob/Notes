@@ -38,9 +38,12 @@ try {
     const heap = await cdp.send('Runtime.getHeapUsage');
     const ids = processInfo.map(p=>Number(p.id)).join(',');
     const {stdout} = await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',
-      'Get-Process -Id '+ids+' -ErrorAction SilentlyContinue | Select-Object Id,WorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress'],
+      // A utility process can exit between CDP enumeration and Get-Process.
+      // Serialize the surviving samples separately from the lookup pipeline.
+      '$rows = @(Get-Process -Id '+ids+' -ErrorAction SilentlyContinue | Select-Object Id,WorkingSet64,PrivateMemorySize64); ConvertTo-Json -InputObject $rows -Compress'],
       {windowsHide:true});
-    const rows = [JSON.parse(stdout)].flat();
+    const rows = JSON.parse(stdout);
+    assert.ok(rows.some(row=>processInfo.some(p=>p.type==='renderer' && Number(p.id)===row.Id)), 'Missing renderer sample');
     const procs = processInfo.map(p=>{
       const row = rows.find(r=>r.Id===p.id);
       return {id:p.id,type:p.type,cpu:p.cpuTime,ws:(row?.WorkingSet64||0)/1048576,private:(row?.PrivateMemorySize64||0)/1048576};

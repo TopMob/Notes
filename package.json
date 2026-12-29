@@ -12,7 +12,7 @@
     "benchmark:digits": "node scripts/benchmarks/ink-detail.mjs",
     "test:canvas:browser": "node scripts/tests/canvas-browser.mjs",
     "test": "node --experimental-strip-types --test \"scripts/tests/*.test.mjs\" scripts/stage0/test-backup.test.mjs",
-    "test:browser": "node scripts/tests/canvas-browser.mjs && node scripts/tests/local-safety-browser.mjs && node scripts/tests/editor-browser.mjs && node scripts/tests/images-browser.mjs && node scripts/tests/navigation-browser.mjs && node scripts/tests/cloud-browser.mjs && node scripts/tests/workspace-browser.mjs && node scripts/tests/college-browser.mjs",
+    "test:browser": "node scripts/tests/canvas-browser.mjs && node scripts/tests/drawing-tools-browser.mjs && node scripts/tests/local-safety-browser.mjs && node scripts/tests/editor-browser.mjs && node scripts/tests/images-browser.mjs && node scripts/tests/navigation-browser.mjs && node scripts/tests/cloud-browser.mjs && node scripts/tests/workspace-browser.mjs && node scripts/tests/college-browser.mjs",
     "test:college": "npm test && npm run build && npm run test:browser"
   },
   "dependencies": {
