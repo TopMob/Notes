@@ -46,6 +46,33 @@ try {
   await page.goto(server.resolvedUrls.local[0]+'__canvas-test');
   const block=page.locator('.text-block-container'); const content=page.locator('.text-block-content');
   await content.waitFor();
+  for (const tool of ['shape','pen']) {
+    await page.evaluate(tool=>{
+      window.store.getState().setShapeType('line');
+      window.store.getState().setActiveTool(tool);
+    },tool);
+    await page.mouse.move(100,200);
+    await page.mouse.down();
+    await page.mouse.move(700,200,{steps:10});
+    await page.mouse.up();
+    const counts=()=>page.evaluate(()=>[window.store.getState().shapes.length,window.store.getState().strokes.length]);
+    const before=await counts();
+    assert.deepEqual(before,tool==='shape'?[1,0]:[0,1]);
+    await page.mouse.move(400,200);
+    await page.mouse.down({button:'right'});
+    await page.mouse.move(450,200,{steps:10});
+    // Simulate autosave while the right button is still held.
+    await page.evaluate(()=>window.store.getState().flushSave());
+    await page.mouse.up({button:'right'});
+    await page.evaluate(()=>window.store.getState().flushSave());
+    assert.deepEqual(await page.evaluate(()=>window.store.getState().getUnsavedPageIds()),[]);
+    assert.deepEqual(await counts(),tool==='shape'?[0,0]:[0,2]);
+    await page.evaluate(()=>window.stack.undo());
+    assert.deepEqual(await counts(),before);
+    await page.evaluate(()=>window.stack.undo());
+    assert.deepEqual(await counts(),[0,0]);
+  }
+  await page.evaluate(()=>window.store.getState().setActiveTool('cursor'));
   let rect=await block.boundingBox(); assert.equal(rect.x,700); assert.equal(rect.y,480);
   await content.click(); await page.keyboard.press('End'); await page.keyboard.type(' typed');
   await page.evaluate(()=>{window.originalContent=document.querySelector('.text-block-content');window.store.getState().setCamera({x:50,y:20,zoom:1.5});});

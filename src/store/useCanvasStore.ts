@@ -269,13 +269,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         set({ saveStatus: 'error', saveError: 'Не удалось сохранить заметку на устройстве. Правки остаются в памяти — повторите сохранение.' });
         console.error(`Ошибка сохранения страницы ${pageId} в IndexedDB:`, err);
         throw err;
-      } finally {
-        pendingSaves.delete(pageId);
-        if (get().saveStatus !== 'error') set({ saveStatus: pendingSaves.size ? 'saving' : pageDirtyMap.size ? 'unsaved' : 'saved' });
       }
     };
 
-    const savePromise = performSave();
+    // An empty diff completes without awaiting storage. Run cleanup in a
+    // microtask so the entry always exists before we try to remove it.
+    const savePromise = performSave().finally(() => {
+      pendingSaves.delete(pageId);
+      if (get().saveStatus !== 'error') set({ saveStatus: pendingSaves.size ? 'saving' : pageDirtyMap.size ? 'unsaved' : 'saved' });
+    });
     pendingSaves.set(pageId, savePromise);
     await savePromise;
   };

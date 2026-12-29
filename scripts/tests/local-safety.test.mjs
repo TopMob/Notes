@@ -87,6 +87,23 @@ test('failed local save retains edits, reports error and retries actual diff', a
   assert.equal(writes.at(-1).strokes.put[0].id, 's');
 });
 
+test('releasing the eraser after autosave of the last line leaves no pending write', async () => {
+  const writes = [];
+  const store = canvas(async (_, diff) => writes.push(diff));
+  const state = store.getState();
+  store.setState({ shapes: [{ id: 'line' }] });
+  state.deleteShapesSilent(['line']);
+  await state.flushSave();
+  state.restoreShapesWithDirty([]);
+  await state.flushSave();
+  assert.deepEqual(state.getUnsavedPageIds(), []);
+  state.addStroke(stroke('next'));
+  await state.flushSave();
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0].shapes.deleteIds, ['line']);
+  assert.equal(writes[1].strokes.put[0].id, 'next');
+});
+
 test('new deletion wins over failed older put', async () => {
   const gate = deferred(); const writes = [];
   const store = canvas(async (_, diff) => { writes.push(diff); if (writes.length === 1) await gate.promise; });
