@@ -212,6 +212,7 @@ interface CanvasState {
   lassoMode: 'partial' | 'objects' | 'rectangle';
   setSelection: (strokeIds: string[], shapeIds: string[], textBlockIds: string[], cuts?: Cut[]) => void;
   clearSelection: () => void;
+  insertSpace: (y: number, height: number) => void;
   moveSelectedItems: (dx: number, dy: number) => void;
   commitMoveItems: (
     prevStrokes: Stroke[],
@@ -1167,6 +1168,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         selectedShapeIds: [],
         selectedTextBlockIds: [],
       });
+    },
+
+    insertSpace: (y, height) => {
+      if (!Number.isFinite(y) || !Number.isFinite(height) || height <= 0) return;
+      const s = get();
+      const fixed = new Set([...s.strokes,...s.shapes].filter(item=>item.bounds.minY<y).map(item=>item.groupId));
+      const below = (item: SpatialItem) => item.bounds.minY >= y && (!item.groupId || !fixed.has(item.groupId));
+      s.setSelection(s.strokes.filter(below).map(item=>item.id),s.shapes.filter(below).map(item=>item.id),
+        s.textBlocks.filter(tb=>tb.y>=y).map(tb=>tb.id));
+      s.moveSelectedItems(0,height);
+      s.commitMoveItems(s.strokes,s.shapes,s.textBlocks);
+      s.clearSelection();
     },
 
     moveSelectedItems: (dx, dy) => {

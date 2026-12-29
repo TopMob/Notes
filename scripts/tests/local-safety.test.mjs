@@ -406,3 +406,23 @@ test('construction paths share cuts, fill, grid and endpoint snapping',()=>{
   assert.equal(snapPoint({x:4,y:2},opts,'grid-large',1,index).x,0);
   assert.equal(snapPoint({x:29,y:7},opts,'grid-large',1,index).x,40);
 });
+
+test('inserting space keeps crossing items and groups intact and undoes ink and text together',async()=>{
+  const writes=[],store=canvas(async (_,diff)=>writes.push(diff));
+  const top={...stroke('above'),groupId:'g'};
+  const lower={...sampleShape('line'),anchor:{x:0,y:120},end:{x:90,y:120},bounds:{minX:0,maxX:90,minY:118,maxY:122}};
+  const linked={...lower,id:'linked',groupId:'g'};
+  const cross=sampleShape('rect');cross.id='cross';
+  const text={id:'text',x:0,y:110,pageId:'p',width:200,contentHTML:'<img>'};
+  store.setState({activeTool:'space',strokes:[top],shapes:[cross,lower,linked],textBlocks:[text]});
+  const s=store.getState();
+  s.insertSpace(60,40);
+  await s.flushSave();
+  assert.deepEqual(store.getState().shapes.map(i=>i.anchor.y),[0,160,120]);
+  assert.equal(store.getState().textBlocks[0].y,150);
+  assert.equal(writes[0].shapes.put.length,1);
+  s.undo();assert.equal(store.getState().textBlocks[0].y,110);
+  assert.equal(store.getState().shapes[1].anchor.y,120);
+  s.redo();assert.equal(store.getState().shapes[1].anchor.y,160);
+  await s.flushAllSaves();
+});

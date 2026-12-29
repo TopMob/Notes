@@ -23,6 +23,7 @@ export type ToolType =
   | 'pen'
   | 'highlighter'
   | 'shape'
+  | 'space'
   | 'pan';
 
 export type ShapeType = 'line' | 'arrow' | 'rect' | 'ellipse' | 'axis' | 'triangle' | 'right-triangle' | 'polygon' | 'polyline' | 'curve' | 'arc';

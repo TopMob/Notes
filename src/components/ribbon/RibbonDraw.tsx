@@ -2,6 +2,7 @@ import { InkSelectionMenu } from './InkSelectionMenu';
 import { useShallow } from 'zustand/react/shallow';
 import React, { useState, useRef, useEffect } from 'react';
 import {
+  ChevronsUpDown,
   Undo2,
   Redo2,
   MousePointer,
@@ -703,6 +704,9 @@ export const RibbonDraw: React.FC = () => {
             </div>
           </RibbonDropdown>
         </div>
+
+        <button className={`tool-btn ${activeTool==='space'?'active':''}`} title="Добавить место между записями"
+          onClick={()=>setActiveTool('space')}><ChevronsUpDown size={16}/><span className="tool-btn-label">Место</span></button>
 
         {/* Кнопка удаления выделенного */}
         {hasSelection && (

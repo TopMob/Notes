@@ -1,3 +1,4 @@
+import { SpaceTool } from './SpaceTool';
 import { PolylineDraft } from './PolylineDraft';
 import { snapPoint, shapeStyle } from '../../canvas/stroke/construction';
 import { shapeBounds } from '../../canvas/stroke/transform';
@@ -1939,6 +1940,7 @@ export const InfiniteCanvas: React.FC = () => {
 
       {/* Слой 5: DOM-оверлей для текстовых контейнеров с KaTeX */}
       <TextOverlay camera={camera} viewportSize={viewportSize} />
+      {activeTool==='space' && <SpaceTool key={currentPageId} size={viewportSize}/>}
       {activeTool==='shape' && shapeType==='polyline' && <PolylineDraft key={currentPageId} size={viewportSize}/>}
       {selectionBounds && !selectedTextBlockIds.length && (activeTool === 'cursor' || activeTool === 'lasso') &&
         <InkHandles bounds={selectionBounds} camera={camera} size={viewportSize} />}
