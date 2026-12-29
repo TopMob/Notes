@@ -440,3 +440,14 @@ test('ruler projection, protractor angle, compass circle and arc use world units
   const arc=constructGuide({...g,kind:'compass'},'p','blue',2);
   assert.equal(arc.type,'polyline');assert.ok(arc.vertices.length>5);
 });
+
+test('hold recognition rejects digits and open scribbles, fits shapes and arrows',()=>{
+  const {recognize}=loadModule('src/canvas/stroke/recognize.ts');
+  const fit=path=>recognize(path.map(([x,y])=>({x,y,pressure:.5,t:0})),1,'p','red',2)?.type;
+  assert.equal(fit([[0,0],[80,0],[80,80],[0,80],[0,0]]),'rect');
+  assert.equal(fit([[0,0],[30,40],[60,80],[100,0],[0,0]]),'polygon');
+  assert.equal(fit([[0,0],[100,0],[70,-20],[100,0],[70,20]]),'arrow');
+  assert.equal(fit(Array.from({length:41},(_,i)=>[50*Math.sin(i*Math.PI/20),50*Math.cos(i*Math.PI/20)])),'ellipse');
+  assert.equal(fit([[0,0],[8,0],[8,9],[0,9],[0,0]]),undefined);
+  assert.equal(fit([[0,0],[80,50],[30,40],[40,10],[100,100]]),undefined);
+});

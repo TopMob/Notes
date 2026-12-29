@@ -1,3 +1,5 @@
+import { LaserTool } from './LaserTool';
+import { recognize } from '../../canvas/stroke/recognize';
 import { projectRuler } from '../../canvas/stroke/guides';
 import { DrawingGuide } from './DrawingGuide';
 import { SpaceTool } from './SpaceTool';
@@ -137,6 +139,7 @@ export const InfiniteCanvas: React.FC = () => {
   const isPointerDownRef = useRef(false);
   const isRightClickEraserRef = useRef(false);
   const straightTimer = useRef<ReturnType<typeof setTimeout>>();
+  const recognized = useRef<ShapeObject | null>(null);
   const rulerLock = useRef(false);
   const straight = useRef(false);
   const penPressure = useRef(0);
@@ -1131,6 +1134,7 @@ export const InfiniteCanvas: React.FC = () => {
       };
       const pt = guide ? projectRuler(original,guide,camera.zoom) : original;
       rulerLock.current = pt !== original;
+      recognized.current = null;
       straight.current = false;
       penPressure.current = activeTool === 'pen' && e.pointerType === 'pen' ? useCanvasStore.getState().pressureStrength : 0;
       strokePointsRef.current = [pt];
@@ -1386,6 +1390,7 @@ export const InfiniteCanvas: React.FC = () => {
         bounds.maxY = Math.max(bounds.maxY, point.y + 4);
       }
 
+      recognized.current = null;
       const preview = () => previewFrame.request(() => {
         // Отрисовываем текущий штрих на activeCanvas
         const activeCanvas = activeCanvasRef.current;
@@ -1409,18 +1414,21 @@ export const InfiniteCanvas: React.FC = () => {
               createdAt: Date.now(),
             };
 
-            drawStrokeToCanvas(ctx, tempStroke);
+            if (recognized.current) drawShapeToCanvas(ctx, recognized.current);
+            else drawStrokeToCanvas(ctx, tempStroke);
           }
         }
       });
       preview();
       clearTimeout(straightTimer.current);
-      if (activeTool === 'pen' && !straight.current && useCanvasStore.getState().straighten) {
+      const settings = useCanvasStore.getState();
+      if (activeTool === 'pen' && !straight.current && (settings.straighten || settings.recognizeShapes)) {
         straightTimer.current = setTimeout(() => {
-          if (isPointerDownRef.current && canStraighten(strokePointsRef.current, camera.zoom)) {
-            straight.current = true;
-            preview();
-          }
+          if (!isPointerDownRef.current || useCanvasStore.getState().activeTool !== 'pen') return;
+          const path = strokePointsRef.current;
+          if (settings.straighten && canStraighten(path,camera.zoom)) straight.current = true;
+          else if (settings.recognizeShapes && currentPageId) recognized.current = recognize(path,camera.zoom,currentPageId,penColor,penWidth);
+          if (straight.current || recognized.current) preview();
         }, 500);
       }
       return;
@@ -1559,7 +1567,10 @@ export const InfiniteCanvas: React.FC = () => {
     // Завершение штриха пера / маркера
     if (activeTool === 'pen' || activeTool === 'highlighter') {
       const rawPoints = strokePointsRef.current;
-      if (rawPoints.length > 0) {
+      if (recognized.current && activeTool === 'pen') {
+        addShape(recognized.current);
+        recognized.current = null;
+      } else if (rawPoints.length > 0) {
         const pageId = currentPageId || useCanvasStore.getState().currentPageId || 'page-default';
         const ink = inkPath(rawPoints);
         const width = activeTool === 'pen' ? penWidth : highlighterWidth;
@@ -1949,6 +1960,7 @@ export const InfiniteCanvas: React.FC = () => {
       {/* Слой 5: DOM-оверлей для текстовых контейнеров с KaTeX */}
       <TextOverlay camera={camera} viewportSize={viewportSize} />
       {guide && activeTool==='pen' && <DrawingGuide g={guide} camera={camera} size={viewportSize}/>}
+      {activeTool==='laser' && <LaserTool key={currentPageId}/>}
       {activeTool==='space' && <SpaceTool key={currentPageId} size={viewportSize}/>}
       {activeTool==='shape' && shapeType==='polyline' && <PolylineDraft key={currentPageId} size={viewportSize}/>}
       {selectionBounds && !selectedTextBlockIds.length && (activeTool === 'cursor' || activeTool === 'lasso') &&

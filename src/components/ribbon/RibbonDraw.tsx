@@ -107,6 +107,7 @@ export const RibbonDraw: React.FC = () => {
 
   const [guidesOpen,setGuidesOpen] = useState(false);
   const guideButton = useRef<HTMLButtonElement>(null);
+  const recognizeShapes = useCanvasStore(s=>s.recognizeShapes);
   const guide = useCanvasStore(s=>s.guide?.kind);
   const [lassoOpen, setLassoOpen] = useState(false);
   const lassoButton = useRef<HTMLButtonElement>(null);
@@ -539,6 +540,10 @@ export const RibbonDraw: React.FC = () => {
                 </label>
                 <label><input type="checkbox" checked={straighten}
                   onChange={e => setPenOptions({ straighten: e.target.checked })} /> Выпрямлять при удержании (0,5 с)</label>
+                <label><input type="checkbox" checked={recognizeShapes} onChange={e=>{
+                  useCanvasStore.setState({recognizeShapes:e.target.checked});
+                  try {localStorage.setItem('notes_recognize',String(e.target.checked));} catch { /* session only */ }
+                }}/> Распознавать фигуры при удержании</label>
                 <strong>Мои перья</strong>
                 {pens.map((pen, i) => (
                   <div key={i} style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -713,9 +718,10 @@ export const RibbonDraw: React.FC = () => {
           onClick={()=>setActiveTool('space')}><ChevronsUpDown size={16}/><span className="tool-btn-label">Место</span></button>
 
         <div className="dropdown-wrapper">
-          <button ref={guideButton} className={`tool-btn ${guide?'active':''}`} title="Линейка, транспортир, циркуль"
-            onClick={()=>setGuidesOpen(!guidesOpen)}><Ruler size={16}/><span className="tool-btn-label">Чертёж</span><ChevronDown size={11}/></button>
+          <button ref={guideButton} className={`tool-btn ${guide||activeTool==='laser'?'active':''}`} title="Линейка, транспортир, циркуль"
+            onClick={()=>setGuidesOpen(!guidesOpen)}><Ruler size={16}/><span className="tool-btn-label">{activeTool==='laser'?'Лазер':'Чертёж'}</span><ChevronDown size={11}/></button>
           <RibbonDropdown anchorRef={guideButton} isOpen={guidesOpen} onClose={()=>setGuidesOpen(false)}>
+            <button className="dropdown-item" onClick={()=>{setActiveTool('laser');setGuidesOpen(false);}}>Лазерная указка</button>
             {([['ruler','Линейка'],['protractor','Транспортир'],['compass','Циркуль']] as const).map(([kind,label])=>
               <button key={kind} className="dropdown-item" onClick={()=>{
                 const {camera}=useCanvasStore.getState();

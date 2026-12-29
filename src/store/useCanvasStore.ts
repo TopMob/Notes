@@ -122,6 +122,7 @@ interface CanvasState {
   markerStraight: boolean;
   markerTip: 'round' | 'flat';
   markerOpacity: number;
+  recognizeShapes: boolean;
   guide: Guide | null;
   drawing: DrawingOptions;
   shapeType: ShapeType;
@@ -540,6 +541,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     markerStraight: localStorage.getItem('notes_marker_straight') === 'true',
     markerTip: localStorage.getItem('notes_marker_tip') === 'flat' ? 'flat' : 'round',
     markerOpacity: Math.min(.9, Math.max(.1, Number(localStorage.getItem('notes_marker_opacity')) || .35)),
+    recognizeShapes: localStorage.getItem('notes_recognize')==='true',
     guide: null,
     drawing: initialDrawing,
     shapeType: 'rect',

@@ -23,6 +23,7 @@ export type ToolType =
   | 'pen'
   | 'highlighter'
   | 'shape'
+  | 'laser'
   | 'space'
   | 'pan';
 

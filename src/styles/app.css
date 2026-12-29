@@ -2734,3 +2734,6 @@
 
 .guide-handle { position:absolute; pointer-events:auto; touch-action:none; transform:translate(-50%,-50%); cursor:grab; display:grid;place-items:center; background:var(--bg-dropdown); border:1px solid #9258c8; border-radius:50%; width:25px; height:25px; color:#9258c8; padding:0; }
 .guide input { background:transparent; color:inherit; border:1px solid var(--hairline); padding:3px; border-radius:4px; width:58px; }
+
+.laser-trail { animation:laser-fade 2s ease-out forwards; }
+@keyframes laser-fade { 0%,35% {opacity:1} 100% {opacity:0} }
