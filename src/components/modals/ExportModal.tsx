@@ -9,7 +9,7 @@ import { X, Image, FileJson, FileText, Download, Upload } from 'lucide-react';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { useNotebookStore } from '../../store/useNotebookStore';
 import { useUiStore } from '../../store/useUiStore';
-import { drawStrokeToCanvas } from '../../canvas/stroke/freehand';
+import { drawMarkers, drawStrokeToCanvas } from '../../canvas/stroke/freehand';
 import { drawShapeToCanvas } from '../../canvas/stroke/shapes';
 
 // Opening the export dialog also mounts offscreen text. Measure actual layout
@@ -186,9 +186,8 @@ export const ExportModal: React.FC = () => {
         }
 
         // 3. Отрисовка маркеров
-        for (const s of strokes) {
-          if (s.tool === 'highlighter' && intersectsTile(s)) drawStrokeToCanvas(ctx, s);
-        }
+        drawMarkers(ctx, strokes.filter(s => s.tool === 'highlighter' && intersectsTile(s))
+          .sort((a,b) => a.createdAt - b.createdAt));
 
         for (const entry of items) {
           if (!intersectsTile(entry.item)) continue;

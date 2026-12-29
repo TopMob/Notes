@@ -92,7 +92,8 @@ export function drawStrokeToCanvas(ctx: CanvasRenderingContext2D, stroke: Stroke
   if (stroke.points.length === 1) {
     const p = stroke.points[0];
     ctx.beginPath();
-    ctx.arc(p.x, p.y, stroke.baseWidth / 2, 0, Math.PI * 2);
+    if (stroke.markerTip === 'flat') ctx.rect(p.x - stroke.baseWidth/2, p.y - stroke.baseWidth/2, stroke.baseWidth, stroke.baseWidth);
+    else ctx.arc(p.x, p.y, stroke.baseWidth / 2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
     return;
@@ -101,7 +102,7 @@ export function drawStrokeToCanvas(ctx: CanvasRenderingContext2D, stroke: Stroke
   if (stroke.points.length === 2 || stroke.pathMode === 'polyline') {
     const [p0] = stroke.points;
     ctx.lineWidth = stroke.baseWidth;
-    ctx.lineCap = 'round';
+    ctx.lineCap = stroke.markerTip === 'flat' ? 'butt' : 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
@@ -153,5 +154,38 @@ export function drawStrokeToCanvas(ctx: CanvasRenderingContext2D, stroke: Stroke
   ctx.lineTo(last.x, last.y);
   ctx.stroke();
 
+  ctx.restore();
+}
+
+// One stroke operation per matching marker style prevents accumulated
+// opacity on overlapping highlights without allocating another full canvas.
+export function drawMarkers(ctx: CanvasRenderingContext2D, markers: Stroke[]) {
+  const batches = new Map<string, Stroke[]>();
+  for (const marker of markers) {
+    if (!marker.markerTip || marker.points.length < 2) {
+      drawStrokeToCanvas(ctx, marker);
+      continue;
+    }
+    const key = [marker.color,marker.opacity,marker.baseWidth,marker.markerTip].join('/');
+    const batch = batches.get(key);
+    if (batch) batch.push(marker);
+    else batches.set(key, [marker]);
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.lineJoin = 'round';
+  for (const batch of batches.values()) {
+    const s = batch[0];
+    ctx.strokeStyle = s.color;
+    ctx.globalAlpha = s.opacity;
+    ctx.lineWidth = s.baseWidth;
+    ctx.lineCap = s.markerTip === 'flat' ? 'butt' : 'round';
+    ctx.beginPath();
+    for (const { points } of batch) {
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i=1; i<points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+    }
+    ctx.stroke();
+  }
   ctx.restore();
 }

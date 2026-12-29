@@ -7,7 +7,7 @@ import { registerCanvasPageLeave, useCanvasStore } from '../../store/useCanvasSt
 import { Viewport } from '../../canvas/engine/Viewport';
 import { BackgroundLayer } from './BackgroundLayer';
 import { TextOverlay } from '../text/TextOverlay';
-import { drawStrokeToCanvas } from '../../canvas/stroke/freehand';
+import { drawMarkers, drawStrokeToCanvas } from '../../canvas/stroke/freehand';
 import { drawShapeToCanvas, snapShapeEndPoint, computeShapeBounds } from '../../canvas/stroke/shapes';
 import { smoothPen, canStraighten } from '../../canvas/stroke/pen';
 import { simplifyDouglasPeucker } from '../../canvas/stroke/simplify';
@@ -46,6 +46,9 @@ export const InfiniteCanvas: React.FC = () => {
     rightClickAction,
     eraserSize,
     highlighterColor,
+    markerTip,
+    markerOpacity,
+    markerStraight,
     highlighterWidth,
     shapeType,
     shapeColor,
@@ -79,6 +82,9 @@ export const InfiniteCanvas: React.FC = () => {
     rightClickAction: state.rightClickAction,
     eraserSize: state.eraserSize,
     highlighterColor: state.highlighterColor,
+    markerTip: state.markerTip,
+    markerOpacity: state.markerOpacity,
+    markerStraight: state.markerStraight,
     highlighterWidth: state.highlighterWidth,
     shapeType: state.shapeType,
     shapeColor: state.shapeColor,
@@ -486,9 +492,7 @@ export const InfiniteCanvas: React.FC = () => {
     mainElements.sort((a, b) => getItemTime(a) - getItemTime(b));
 
     // Отрисовка маркеров
-    for (const s of highlighters) {
-      drawStrokeToCanvas(ctx, s);
-    }
+    drawMarkers(ctx, highlighters);
 
     // Отрисовка перьевых штрихов и фигур в правильном Z-порядке
     for (const item of mainElements) {
@@ -1129,9 +1133,10 @@ export const InfiniteCanvas: React.FC = () => {
             pathMode: 'polyline',
             pressureStrength: penPressure.current,
             points: [pt],
+            markerTip: activeTool === 'highlighter' ? markerTip : undefined,
             color: activeTool === 'pen' ? penColor : highlighterColor,
             baseWidth: activeTool === 'pen' ? penWidth : highlighterWidth,
-            opacity: activeTool === 'pen' ? 1.0 : 0.35,
+            opacity: activeTool === 'pen' ? 1.0 : markerOpacity,
             blendMode: activeTool === 'pen' ? 'source-over' : 'multiply',
             bounds: Viewport.computeBounds([pt]),
             createdAt: Date.now(),
@@ -1232,8 +1237,11 @@ export const InfiniteCanvas: React.FC = () => {
     state.replaceInk(removed, fragments);
   };
 
-  const inkPath = (raw: Point[]): Pick<Stroke, 'points' | 'pathMode' | 'pressureStrength'> => {
-    if (activeTool !== 'pen') return { points: raw };
+  const inkPath = (raw: Point[]): Pick<Stroke, 'points' | 'pathMode' | 'pressureStrength' | 'markerTip'> => {
+    if (activeTool !== 'pen') {
+      const points = markerStraight && raw.length > 1 ? [raw[0], raw[raw.length-1]] : raw;
+      return { points, markerTip, pathMode: 'polyline' };
+    }
     const points = straight.current ? [raw[0], raw[raw.length - 1]] :
       smoothPen(raw, useCanvasStore.getState().smoothing, camera.zoom);
     return { points, pathMode: 'polyline', pressureStrength: penPressure.current };
@@ -1376,7 +1384,7 @@ export const InfiniteCanvas: React.FC = () => {
               ...inkPath(strokePointsRef.current),
               color: activeTool === 'pen' ? penColor : highlighterColor,
               baseWidth: activeTool === 'pen' ? penWidth : highlighterWidth,
-              opacity: activeTool === 'pen' ? 1.0 : 0.35,
+              opacity: activeTool === 'pen' ? 1.0 : markerOpacity,
               blendMode: activeTool === 'pen' ? 'source-over' : 'multiply',
               bounds: strokeBoundsRef.current,
               createdAt: Date.now(),
@@ -1550,7 +1558,7 @@ export const InfiniteCanvas: React.FC = () => {
           ...ink,
           color: activeTool === 'pen' ? penColor : highlighterColor,
           baseWidth: activeTool === 'pen' ? penWidth : highlighterWidth,
-          opacity: activeTool === 'pen' ? 1.0 : 0.35,
+          opacity: activeTool === 'pen' ? 1.0 : markerOpacity,
           blendMode: activeTool === 'pen' ? 'source-over' : 'multiply',
           bounds: Viewport.computeBounds(ink.points, Math.max(4, width)),
           createdAt: Date.now(),

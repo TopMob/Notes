@@ -30,7 +30,7 @@ export const RibbonDraw: React.FC = () => {
     setPenColor,
     penWidth,
     setHighlighterColor,
-    highlighterColor,
+    highlighterColor, markerTip, markerOpacity, markerStraight,
     setHighlighterWidth,
     highlighterWidth,
     setPenOptions,
@@ -68,7 +68,7 @@ export const RibbonDraw: React.FC = () => {
     setPenColor: state.setPenColor,
     penWidth: state.penWidth,
     setHighlighterColor: state.setHighlighterColor,
-    highlighterColor: state.highlighterColor,
+    highlighterColor: state.highlighterColor, markerTip: state.markerTip, markerOpacity: state.markerOpacity, markerStraight: state.markerStraight,
     setHighlighterWidth: state.setHighlighterWidth,
     highlighterWidth: state.highlighterWidth,
     setPenOptions: state.setPenOptions,
@@ -325,7 +325,7 @@ export const RibbonDraw: React.FC = () => {
 
         <button
           className={`tool-btn ${activeTool === 'highlighter' ? 'active' : ''}`}
-          onClick={() => setActiveTool('highlighter')}
+          onClick={() => activeTool === 'highlighter' ? setIsWidthMenuOpen(true) : setActiveTool('highlighter')}
           title="Маркер (просвечивает через текст и линии)"
         >
           <HighlighterIcon
@@ -510,6 +510,16 @@ export const RibbonDraw: React.FC = () => {
                 </button>
               ))}
             </div>
+            {activeTool === 'highlighter' && (
+              <div style={{display:'grid',gap:10,fontSize:12,marginTop:12}}>
+                <label>Непрозрачность · {Math.round(markerOpacity*100)}%
+                  <input style={{width:'100%'}} type="range" min="10" max="90" value={Math.round(markerOpacity*100)}
+                    onChange={e=>useCanvasStore.setState({markerOpacity:Number(e.target.value)/100})}/>
+                </label>
+                <label><input type="checkbox" checked={markerTip==='flat'} onChange={e=>useCanvasStore.setState({markerTip:e.target.checked?'flat':'round'})}/> Плоский наконечник</label>
+                <label><input type="checkbox" checked={markerStraight} onChange={e=>useCanvasStore.setState({markerStraight:e.target.checked})}/> Прямая линия</label>
+              </div>
+            )}
             {activeTool === 'pen' && (
               <div style={{ display: 'grid', gap: 10, marginTop: 14, fontSize: 12 }}>
                 <label>Сглаживание · {smoothing}%

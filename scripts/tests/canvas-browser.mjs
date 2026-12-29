@@ -220,6 +220,15 @@ try {
   await page.evaluate(()=>window.stack.undo()); await matchFullDraw();
   await page.evaluate(()=>window.stack.redo()); await matchFullDraw();
   // Real group movement, erasing and their undo must restore exact stored points.
+  const coverage = await page.evaluate(async()=>{
+    const {drawMarkers}=await import('/src/canvas/stroke/freehand.ts');
+    const canvas=document.createElement('canvas');canvas.width=160;canvas.height=40;
+    const ctx=canvas.getContext('2d');
+    const line=x=>({markerTip:'flat',opacity:.4,color:'#ffff00',baseWidth:16,points:[{x,y:20},{x:x+90,y:20}]});
+    drawMarkers(ctx,[line(20),line(60)]);
+    return [16,40,80].map(x=>ctx.getImageData(x,20,1,1).data[3]);
+  });
+  assert.deepEqual(coverage,[0,102,102]);
   const originalInk=await page.evaluate(()=>structuredClone(window.store.getState().strokes));
   await page.evaluate(()=>{const s=window.store.getState();s.setActiveTool('cursor');s.setSelection([s.strokes[0].id],[],[]);});
   await page.mouse.move(100,120);await page.mouse.down();await page.mouse.move(160,150,{steps:8});await page.mouse.up();

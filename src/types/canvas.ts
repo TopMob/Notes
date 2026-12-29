@@ -33,6 +33,7 @@ export interface Stroke {
   pathMode?: 'polyline' | 'fill';
   dashOffset?: number;
   pressureStrength?: number;
+  markerTip?: 'round' | 'flat';
   id: string;
   pageId: string;
   tool: 'pen' | 'highlighter';

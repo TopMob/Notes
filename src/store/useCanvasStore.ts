@@ -117,6 +117,9 @@ interface CanvasState {
   setPenOptions: (options: Partial<PenOptions>) => void;
   highlighterColor: string;
   highlighterWidth: number;
+  markerStraight: boolean;
+  markerTip: 'round' | 'flat';
+  markerOpacity: number;
   shapeType: ShapeType;
   shapeColor: string;
   shapeWidth: number;
@@ -527,8 +530,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         return { quickColors: next };
       }),
 
-    highlighterColor: '#fff176',
-    highlighterWidth: 20,
+    highlighterColor: /^#[0-9a-f]{6}$/i.test(localStorage.getItem('notes_marker_color') || '') ? localStorage.getItem('notes_marker_color')! : '#fff176',
+    highlighterWidth: Math.min(50, Math.max(.5, Number(localStorage.getItem('notes_marker_width')) || 20)),
+    markerStraight: localStorage.getItem('notes_marker_straight') === 'true',
+    markerTip: localStorage.getItem('notes_marker_tip') === 'flat' ? 'flat' : 'round',
+    markerOpacity: Math.min(.9, Math.max(.1, Number(localStorage.getItem('notes_marker_opacity')) || .35)),
     shapeType: 'rect',
     shapeColor: '#201f1e',
     shapeWidth: 2,
@@ -1362,4 +1368,16 @@ globalCommandStack.subscribe(() => {
   }
   const canUndo = globalCommandStack.canUndo(), canRedo = globalCommandStack.canRedo();
   useCanvasStore.setState(state => state.canUndo === canUndo && state.canRedo === canRedo ? state : { canUndo, canRedo });
+});
+
+useCanvasStore.subscribe((s, prev) => {
+  if (s.highlighterWidth === prev.highlighterWidth && s.highlighterColor === prev.highlighterColor &&
+      s.markerTip === prev.markerTip && s.markerStraight === prev.markerStraight && s.markerOpacity === prev.markerOpacity) return;
+  try {
+    localStorage.setItem('notes_marker_width', String(s.highlighterWidth));
+    localStorage.setItem('notes_marker_color', s.highlighterColor);
+    localStorage.setItem('notes_marker_straight', String(s.markerStraight));
+    localStorage.setItem('notes_marker_tip', s.markerTip);
+    localStorage.setItem('notes_marker_opacity', String(s.markerOpacity));
+  } catch { /* Session settings remain usable. */ }
 });
