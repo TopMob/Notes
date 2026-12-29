@@ -1,3 +1,5 @@
+import { projectRuler } from '../../canvas/stroke/guides';
+import { DrawingGuide } from './DrawingGuide';
 import { SpaceTool } from './SpaceTool';
 import { PolylineDraft } from './PolylineDraft';
 import { snapPoint, shapeStyle } from '../../canvas/stroke/construction';
@@ -54,6 +56,7 @@ export const InfiniteCanvas: React.FC = () => {
     markerOpacity,
     markerStraight,
     highlighterWidth,
+    guide,
     drawing,
     shapeType,
     shapeColor,
@@ -91,6 +94,7 @@ export const InfiniteCanvas: React.FC = () => {
     markerOpacity: state.markerOpacity,
     markerStraight: state.markerStraight,
     highlighterWidth: state.highlighterWidth,
+    guide: state.guide,
     drawing: state.drawing,
     shapeType: state.shapeType,
     shapeColor: state.shapeColor,
@@ -133,6 +137,7 @@ export const InfiniteCanvas: React.FC = () => {
   const isPointerDownRef = useRef(false);
   const isRightClickEraserRef = useRef(false);
   const straightTimer = useRef<ReturnType<typeof setTimeout>>();
+  const rulerLock = useRef(false);
   const straight = useRef(false);
   const penPressure = useRef(0);
   const strokePointsRef = useRef<Point[]>([]);
@@ -1118,12 +1123,14 @@ export const InfiniteCanvas: React.FC = () => {
         }
       }
 
-      const pt: Point = {
+      const original: Point = {
         x: worldPos.x,
         y: worldPos.y,
         pressure: e.pressure > 0 ? e.pressure : 0.5,
         t: Date.now(),
       };
+      const pt = guide ? projectRuler(original,guide,camera.zoom) : original;
+      rulerLock.current = pt !== original;
       straight.current = false;
       penPressure.current = activeTool === 'pen' && e.pointerType === 'pen' ? useCanvasStore.getState().pressureStrength : 0;
       strokePointsRef.current = [pt];
@@ -1369,7 +1376,8 @@ export const InfiniteCanvas: React.FC = () => {
       const events = samples.length ? samples : [e];
       for (const sample of events) {
         const position = Viewport.screenToWorld({ x: sample.clientX - rect.left, y: sample.clientY - rect.top }, camera, viewportSize);
-        const point = { ...pt, ...position, pressure: sample.pressure > 0 ? sample.pressure : 0.5 };
+        const raw = { ...pt, ...position, pressure: sample.pressure > 0 ? sample.pressure : 0.5 };
+        const point = guide && rulerLock.current ? projectRuler(raw,guide,camera.zoom,true) : raw;
         strokePointsRef.current.push(point);
         const bounds = strokeBoundsRef.current;
         bounds.minX = Math.min(bounds.minX, point.x - 4);
@@ -1940,6 +1948,7 @@ export const InfiniteCanvas: React.FC = () => {
 
       {/* Слой 5: DOM-оверлей для текстовых контейнеров с KaTeX */}
       <TextOverlay camera={camera} viewportSize={viewportSize} />
+      {guide && activeTool==='pen' && <DrawingGuide g={guide} camera={camera} size={viewportSize}/>}
       {activeTool==='space' && <SpaceTool key={currentPageId} size={viewportSize}/>}
       {activeTool==='shape' && shapeType==='polyline' && <PolylineDraft key={currentPageId} size={viewportSize}/>}
       {selectionBounds && !selectedTextBlockIds.length && (activeTool === 'cursor' || activeTool === 'lasso') &&

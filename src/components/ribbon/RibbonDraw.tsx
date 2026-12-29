@@ -2,6 +2,7 @@ import { InkSelectionMenu } from './InkSelectionMenu';
 import { useShallow } from 'zustand/react/shallow';
 import React, { useState, useRef, useEffect } from 'react';
 import {
+  Ruler,
   ChevronsUpDown,
   Undo2,
   Redo2,
@@ -104,6 +105,9 @@ export const RibbonDraw: React.FC = () => {
     toggleDrawWithTouch: state.toggleDrawWithTouch,
   })));
 
+  const [guidesOpen,setGuidesOpen] = useState(false);
+  const guideButton = useRef<HTMLButtonElement>(null);
+  const guide = useCanvasStore(s=>s.guide?.kind);
   const [lassoOpen, setLassoOpen] = useState(false);
   const lassoButton = useRef<HTMLButtonElement>(null);
   const lassoModes = { partial: 'Части линий', objects: 'Целые объекты', rectangle: 'Прямоугольник' } as const;
@@ -707,6 +711,21 @@ export const RibbonDraw: React.FC = () => {
 
         <button className={`tool-btn ${activeTool==='space'?'active':''}`} title="Добавить место между записями"
           onClick={()=>setActiveTool('space')}><ChevronsUpDown size={16}/><span className="tool-btn-label">Место</span></button>
+
+        <div className="dropdown-wrapper">
+          <button ref={guideButton} className={`tool-btn ${guide?'active':''}`} title="Линейка, транспортир, циркуль"
+            onClick={()=>setGuidesOpen(!guidesOpen)}><Ruler size={16}/><span className="tool-btn-label">Чертёж</span><ChevronDown size={11}/></button>
+          <RibbonDropdown anchorRef={guideButton} isOpen={guidesOpen} onClose={()=>setGuidesOpen(false)}>
+            {([['ruler','Линейка'],['protractor','Транспортир'],['compass','Циркуль']] as const).map(([kind,label])=>
+              <button key={kind} className="dropdown-item" onClick={()=>{
+                const {camera}=useCanvasStore.getState();
+                setActiveTool('pen');
+                useCanvasStore.setState({guide:{kind,x:camera.x,y:camera.y,radius:Math.round(120/camera.zoom),
+                  rotation:0,degrees:kind==='compass'?360:60}});
+                setGuidesOpen(false);
+              }}>{label}</button>)}
+          </RibbonDropdown>
+        </div>
 
         {/* Кнопка удаления выделенного */}
         {hasSelection && (

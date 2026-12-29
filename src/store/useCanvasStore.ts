@@ -1,3 +1,4 @@
+import type { Guide } from '../canvas/stroke/guides';
 import { initialDrawing, type DrawingOptions } from '../canvas/stroke/construction';
 import { transformInk, type InkEdit } from '../canvas/stroke/transform';
 import { create } from 'zustand';
@@ -121,6 +122,7 @@ interface CanvasState {
   markerStraight: boolean;
   markerTip: 'round' | 'flat';
   markerOpacity: number;
+  guide: Guide | null;
   drawing: DrawingOptions;
   shapeType: ShapeType;
   shapeColor: string;
@@ -538,6 +540,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     markerStraight: localStorage.getItem('notes_marker_straight') === 'true',
     markerTip: localStorage.getItem('notes_marker_tip') === 'flat' ? 'flat' : 'round',
     markerOpacity: Math.min(.9, Math.max(.1, Number(localStorage.getItem('notes_marker_opacity')) || .35)),
+    guide: null,
     drawing: initialDrawing,
     shapeType: 'rect',
     shapeColor: '#201f1e',
@@ -575,7 +578,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     saveError: null,
 
     setActiveTool: (tool) => {
-      if (get().activeTool !== tool) set({ activeTool: tool });
+      if (get().activeTool !== tool) set({ activeTool: tool, guide: tool === 'pen' ? get().guide : null });
       if (tool !== 'cursor' && tool !== 'lasso') {
         get().clearSelection();
       }
@@ -645,6 +648,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
 
       set({
         currentPageId: pageId,
+        guide: null,
         inkClipboard: [],
         strokes,
         shapes,

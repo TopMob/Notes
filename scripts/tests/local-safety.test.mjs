@@ -426,3 +426,17 @@ test('inserting space keeps crossing items and groups intact and undoes ink and 
   s.redo();assert.equal(store.getState().shapes[1].anchor.y,160);
   await s.flushAllSaves();
 });
+
+test('ruler projection, protractor angle, compass circle and arc use world units',()=>{
+  const {constructGuide,projectRuler}=loadModule('src/canvas/stroke/guides.ts');
+  const g={kind:'ruler',x:10,y:15,radius:100,rotation:90,degrees:60};
+  assert.ok(Math.abs(projectRuler({x:14,y:35},g,1).x-10)<1e-8);
+  assert.equal(projectRuler({x:100,y:35},g,1).x,100);
+  const pro=constructGuide({...g,kind:'protractor'},'p','blue',2);
+  assert.equal(pro.vertices.length,3);
+  assert.ok(Math.abs(pro.vertices[2][1]-pro.vertices[1][1]-50)<1e-6);
+  const circle=constructGuide({...g,kind:'compass',degrees:360},'p','blue',2);
+  assert.equal(circle.end.x-circle.anchor.x,200);
+  const arc=constructGuide({...g,kind:'compass'},'p','blue',2);
+  assert.equal(arc.type,'polyline');assert.ok(arc.vertices.length>5);
+});
