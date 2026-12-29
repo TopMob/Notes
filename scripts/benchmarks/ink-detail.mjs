@@ -62,6 +62,34 @@ try {
   assert.equal(saved.points.length,2);
   assert.equal(saved.baseWidth,1.5);
 
+  // Move just the middle of the rectangle's top edge in the real app.
+  const lasso = page.getByTitle(/^Лассо ·/);
+  await lasso.click();
+  await lasso.click();
+  await page.getByRole('button',{name:'Прямоугольник',exact:true}).click();
+  await page.mouse.move(x+180,y+70);
+  await page.mouse.down();
+  await page.mouse.move(x+320,y+130,{steps:5});
+  await page.mouse.up();
+  await page.mouse.move(x+245,y+100);
+  await page.mouse.down();
+  await page.mouse.move(x+245,y+160,{steps:5});
+  await page.mouse.up();
+  const moved = await count();
+  assert.equal(moved.shapes,0);
+  assert.equal(moved.strokes,3);
+  const readPaths = () => page.evaluate(async () => {
+    const {useCanvasStore} = await import('/src/store/useCanvasStore.ts');
+    return useCanvasStore.getState().strokes.map(s=>[s.id,s.pathMode,s.points]).sort();
+  });
+  const paths=await readPaths();
+  assert.equal(paths.length,3);
+  await page.reload();
+  await page.locator('.canvas-content').waitFor();
+  await page.waitForFunction(async()=> (await import('/src/store/useCanvasStore.ts')).useCanvasStore.getState().strokes.length===3);
+  assert.deepEqual(await readPaths(),paths);
+  console.log('Partial lasso: exact paths survived IndexedDB reload.');
+
   const details = await page.evaluate(async () => {
     const {drawStrokeToCanvas} = await import('/src/canvas/stroke/freehand.ts');
     const {smoothPen} = await import('/src/canvas/stroke/pen.ts');

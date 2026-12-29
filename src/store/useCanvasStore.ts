@@ -16,6 +16,7 @@ import {
   loadPageData,
   PageDiff,
 } from '../db/storage';
+import type { Cut } from '../canvas/stroke/eraser';
 import { type SpatialItem, SpatialIndex } from '../canvas/engine/SpatialIndex';
 import { globalCommandStack } from '../canvas/history/CommandStack';
 import { recordAssetHistory, resetAssetHistory } from '../db/assetHistory';
@@ -199,7 +200,9 @@ interface CanvasState {
   setTextBlockHeights: (heights: Map<string, number>) => void;
   setTextViewportWidth: (pixels: number) => void;
 
-  setSelection: (strokeIds: string[], shapeIds: string[], textBlockIds: string[]) => void;
+  selectionCuts: Cut[];
+  lassoMode: 'partial' | 'objects' | 'rectangle';
+  setSelection: (strokeIds: string[], shapeIds: string[], textBlockIds: string[], cuts?: Cut[]) => void;
   clearSelection: () => void;
   moveSelectedItems: (dx: number, dy: number) => void;
   commitMoveItems: (
@@ -547,6 +550,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       return next ? { textBlockHeights: next } : state;
     }),
 
+    selectionCuts: [],
+    lassoMode: 'partial',
     selectedStrokeIds: [],
     selectedShapeIds: [],
     selectedTextBlockIds: [],
@@ -630,6 +635,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         shapes,
         textBlocks,
         textBlockHeights: {},
+        selectionCuts: [],
         selectedStrokeIds: [],
         selectedShapeIds: [],
         selectedTextBlockIds: [],
@@ -1075,11 +1081,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       if (current) textCommand(id, current, null, 'Удалить текстовый блок');
     },
 
-    setSelection: (strokeIds, shapeIds, textBlockIds) => {
+    setSelection: (strokeIds, shapeIds, textBlockIds, cuts = []) => {
       const state = get();
       const same = (a: string[], b: string[]) => a.length === b.length && a.every((id, index) => id === b[index]);
-      if (same(state.selectedStrokeIds, strokeIds) && same(state.selectedShapeIds, shapeIds) && same(state.selectedTextBlockIds, textBlockIds)) return;
+      if (!cuts.length && !state.selectionCuts.length && same(state.selectedStrokeIds, strokeIds) && same(state.selectedShapeIds, shapeIds) && same(state.selectedTextBlockIds, textBlockIds)) return;
       set({
+        selectionCuts: cuts,
         selectedStrokeIds: strokeIds,
         selectedShapeIds: shapeIds,
         selectedTextBlockIds: textBlockIds,
@@ -1090,6 +1097,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       const state = get();
       if (!state.selectedStrokeIds.length && !state.selectedShapeIds.length && !state.selectedTextBlockIds.length) return;
       set({
+        selectionCuts: [],
         selectedStrokeIds: [],
         selectedShapeIds: [],
         selectedTextBlockIds: [],
@@ -1098,6 +1106,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
 
     moveSelectedItems: (dx, dy) => {
       if (dx === 0 && dy === 0) return;
+      // Selection is virtual up to the first nonzero drag. Its preview IDs
+      // become real stroke IDs in the same gesture as the move.
+      const cuts = get().selectionCuts;
+      if (cuts.length) {
+        set({ selectionCuts: [] });
+        replaceInk(cuts.map(cut => cut.source), cuts.flatMap(cut => [...cut.outside, ...cut.inside]));
+      }
       const { selectedStrokeIds, selectedShapeIds, selectedTextBlockIds } = get();
       if (!selectedStrokeIds.length && !selectedShapeIds.length && !selectedTextBlockIds.length) return;
 
@@ -1178,6 +1193,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         const after = current.filter(item => old.has(item.id) && old.get(item.id) !== item);
         return { before: after.map(item => old.get(item.id)!), after };
       };
+      const split = prevStrokes.length !== state.strokes.length || prevShapes.length !== state.shapes.length;
+      const fragments = split ? inkChange(prevStrokes, prevShapes) : null;
       const strokeChanges = changed(prevStrokes, state.strokes);
       const shapeChanges = changed(prevShapes, state.shapes);
       const textChanges = changed(prevTextBlocks, state.textBlocks);
@@ -1187,7 +1204,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       const strokes = { before: strokeChanges.before.map(strokePosition), after: strokeChanges.after.map(strokePosition) };
       const shapes = { before: shapeChanges.before.map(shapePosition), after: shapeChanges.after.map(shapePosition) };
       const text = { before: textChanges.before.map(textPosition), after: textChanges.after.map(textPosition) };
-      if (!strokes.after.length && !shapes.after.length && !text.after.length) return;
+      if (!fragments && !strokes.after.length && !shapes.after.length && !text.after.length) return;
       const apply = (
         nextStrokes: Pick<Stroke, 'id' | 'points' | 'bounds'>[],
         nextShapes: Pick<ShapeObject, 'id' | 'anchor' | 'end' | 'bounds'>[],
@@ -1223,9 +1240,16 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
           scheduleSave(pageId);
         }
       };
-      globalCommandStack.execute({
-        execute: () => apply(strokes.after, shapes.after, text.after),
-        undo: () => apply(strokes.before, shapes.before, text.before),
+      const move = (which: 'before' | 'after') => {
+        if (fragments) {
+          if (which === 'before') fragments.undo();
+          else fragments.execute();
+          if (text[which].length) apply([], [], text[which]);
+        } else apply(strokes[which], shapes[which], text[which]);
+      };
+      globalCommandStack.record({
+        execute: () => move('after'),
+        undo: () => move('before'),
         description: 'Перемещение объектов',
       });
     },
@@ -1241,74 +1265,19 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
       const deletedStrokes = strokes.filter((s) => strokeSet.has(s.id));
       const deletedShapes = shapes.filter((sh) => shapeSet.has(sh.id));
       const deletedTextBlocks = textBlocks.filter((tb) => tbSet.has(tb.id));
-      const pageId = get().currentPageId;
-
+      const cuts = get().selectionCuts;
+      const removed = [...deletedStrokes, ...deletedShapes, ...cuts.map(cut => cut.source)];
+      const remaining = cuts.flatMap(cut => cut.outside);
       globalCommandStack.execute({
         execute: () => {
-          set((state) => {
-            const nextStrokes = state.strokes.filter((s) => !strokeSet.has(s.id));
-            const nextShapes = state.shapes.filter((sh) => !shapeSet.has(sh.id));
-            const nextTextBlocks = state.textBlocks.filter((tb) => !tbSet.has(tb.id));
-            spatialIndex.sync([...nextStrokes, ...nextShapes]);
-
-            return {
-              strokes: nextStrokes,
-              shapes: nextShapes,
-              textBlocks: nextTextBlocks,
-              selectedStrokeIds: [],
-              selectedShapeIds: [],
-              selectedTextBlockIds: [],
-            };
-          });
-          if (pageId) {
-            const d = getOrCreateDirty(pageId);
-            for (const s of deletedStrokes) {
-              d.strokesDelete.add(s.id);
-              d.strokesPut.delete(s.id);
-            }
-            for (const sh of deletedShapes) {
-              d.shapesDelete.add(sh.id);
-              d.shapesPut.delete(sh.id);
-            }
-            for (const tb of deletedTextBlocks) {
-              d.textBlocksDelete.add(tb.id);
-              d.textBlocksPut.delete(tb.id);
-            }
-            scheduleSave(pageId);
-          }
+          get().clearSelection();
+          replaceInk(removed, remaining);
+          for (const tb of deletedTextBlocks) applyText(tb.id, null);
         },
         undo: () => {
-          set((state) => {
-            const nextStrokes = [...state.strokes, ...deletedStrokes];
-            const nextShapes = [...state.shapes, ...deletedShapes];
-            const nextTextBlocks = [...state.textBlocks, ...deletedTextBlocks];
-            spatialIndex.sync([...nextStrokes, ...nextShapes]);
-
-            return {
-              strokes: nextStrokes,
-              shapes: nextShapes,
-              textBlocks: nextTextBlocks,
-              selectedStrokeIds,
-              selectedShapeIds,
-              selectedTextBlockIds,
-            };
-          });
-          if (pageId) {
-            const d = getOrCreateDirty(pageId);
-            for (const s of deletedStrokes) {
-              d.strokesPut.set(s.id, s);
-              d.strokesDelete.delete(s.id);
-            }
-            for (const sh of deletedShapes) {
-              d.shapesPut.set(sh.id, sh);
-              d.shapesDelete.delete(sh.id);
-            }
-            for (const tb of deletedTextBlocks) {
-              d.textBlocksPut.set(tb.id, tb);
-              d.textBlocksDelete.delete(tb.id);
-            }
-            scheduleSave(pageId);
-          }
+          replaceInk(remaining, removed);
+          for (const tb of deletedTextBlocks) applyText(tb.id, tb);
+          get().setSelection(selectedStrokeIds, selectedShapeIds, selectedTextBlockIds, cuts);
         },
         description: 'Удалить выделенное',
       });
@@ -1329,6 +1298,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
 
 // Синхронизация состояния canUndo / canRedo с хранилищем
 globalCommandStack.subscribe(() => {
+  // Undo can remove the original while only a virtual selection exists.
+  const current = useCanvasStore.getState();
+  if (current.selectionCuts.length) {
+    const live = new Set<SpatialItem>([...current.strokes, ...current.shapes]);
+    if (current.selectionCuts.some(cut => !live.has(cut.source))) current.clearSelection();
+  }
   const canUndo = globalCommandStack.canUndo(), canRedo = globalCommandStack.canRedo();
   useCanvasStore.setState(state => state.canUndo === canUndo && state.canRedo === canRedo ? state : { canUndo, canRedo });
 });

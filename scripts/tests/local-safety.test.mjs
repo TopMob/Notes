@@ -331,3 +331,34 @@ test('shape conversion, second cut, undo and redo save only touched records',asy
   assert.equal(store.getState().shapes.length,0);
   assert.equal(store.getState().strokes.length,4);
 });
+
+test('mixed lasso is non-destructive until move, saves the split, undoes text position only',async()=>{
+  const {lassoMask}=loadModule('src/canvas/stroke/eraser.ts');
+  const writes=[],store=canvas(async (_,diff)=>writes.push(diff));
+  const shape=sampleShape('line');
+  const block={id:'text',pageId:'p',x:30,y:0,width:40,contentHTML:'old',zIndex:10};
+  store.setState({shapes:[shape],textBlocks:[block]});
+  const state=store.getState();
+  state.spatialIndex.sync([shape]);
+  const cut=cutItem(shape,lassoMask([{x:25,y:-10},{x:75,y:-10},{x:75,y:10},{x:25,y:10}]));
+  const select=()=>state.setSelection(cut.inside.map(s=>s.id),[],['text'],[cut]);
+  select();state.clearSelection();await state.flushAllSaves();
+  assert.equal(writes.length,0);
+  assert.equal(store.getState().shapes[0],shape);
+  select();
+  state.moveSelectedItems(0,40);
+  await state.flushAllSaves();
+  state.commitMoveItems(state.strokes,state.shapes,state.textBlocks);
+  assert.deepEqual(writes[0].shapes.deleteIds,['shape']);
+  assert.equal(writes[0].strokes.put.length,3);
+  state.updateTextBlock('text',{contentHTML:'new'});
+  state.undo();
+  assert.deepEqual(store.getState().shapes,[shape]);
+  assert.equal(store.getState().strokes.length,0);
+  assert.equal(store.getState().textBlocks[0].y,0);
+  assert.equal(store.getState().textBlocks[0].contentHTML,'new');
+  state.redo();
+  assert.equal(store.getState().textBlocks[0].y,40);
+  assert.equal(store.getState().strokes.length,3);
+  await state.flushAllSaves();
+});

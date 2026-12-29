@@ -39,6 +39,7 @@ export const RibbonDraw: React.FC = () => {
     setPenWidth,
     eraserSize,
     markerOnly,
+    lassoMode,
     setEraserSize,
     quickColors,
     updateQuickColor,
@@ -76,6 +77,7 @@ export const RibbonDraw: React.FC = () => {
     setPenWidth: state.setPenWidth,
     eraserSize: state.eraserSize,
     markerOnly: state.markerOnly,
+    lassoMode: state.lassoMode,
     setEraserSize: state.setEraserSize,
     quickColors: state.quickColors,
     updateQuickColor: state.updateQuickColor,
@@ -98,6 +100,9 @@ export const RibbonDraw: React.FC = () => {
     toggleDrawWithTouch: state.toggleDrawWithTouch,
   })));
 
+  const [lassoOpen, setLassoOpen] = useState(false);
+  const lassoButton = useRef<HTMLButtonElement>(null);
+  const lassoModes = { partial: 'Части линий', objects: 'Целые объекты', rectangle: 'Прямоугольник' } as const;
   const [isEraserMenuOpen, setIsEraserMenuOpen] = useState(false);
   const [isWidthMenuOpen, setIsWidthMenuOpen] = useState(false);
   const [isShapeMenuOpen, setIsShapeMenuOpen] = useState(false);
@@ -183,14 +188,30 @@ export const RibbonDraw: React.FC = () => {
           <span className="tool-btn-label">Курсор</span>
         </button>
 
-        <button
-          className={`tool-btn ${activeTool === 'lasso' ? 'active' : ''}`}
-          onClick={() => setActiveTool('lasso')}
-          title="Лассо (выделяет штрихи, фигуры и текстовые блоки)"
-        >
-          <Lasso size={16} />
-          <span className="tool-btn-label">Лассо</span>
-        </button>
+        <div className="dropdown-wrapper">
+          <button ref={lassoButton}
+            className={`tool-btn ${activeTool === 'lasso' ? 'active' : ''}`}
+            onClick={() => activeTool === 'lasso' ? setLassoOpen(!lassoOpen) : setActiveTool('lasso')}
+            title={`Лассо · ${lassoModes[lassoMode]} (повторное нажатие для смены режима)`}
+            aria-expanded={lassoOpen}
+          >
+            {lassoMode === 'rectangle' ? <Square size={16} /> : <Lasso size={16} />}
+            <span className="tool-btn-label">Лассо</span>
+            <ChevronDown size={11} />
+          </button>
+          <RibbonDropdown isOpen={lassoOpen} anchorRef={lassoButton} onClose={() => setLassoOpen(false)}>
+            {(Object.keys(lassoModes) as (keyof typeof lassoModes)[]).map(mode => (
+              <button key={mode} className={`dropdown-item ${lassoMode === mode ? 'active' : ''}`}
+                onClick={() => {
+                  useCanvasStore.getState().clearSelection();
+                  useCanvasStore.setState({ lassoMode: mode });
+                  setLassoOpen(false);
+                }}>
+                {lassoModes[mode]}
+              </button>
+            ))}
+          </RibbonDropdown>
+        </div>
 
         {/* Кнопка "Палец" нужна только на сенсорных экранах (планшеты/телефоны со стилусом) */}
         {isTouchDevice && (

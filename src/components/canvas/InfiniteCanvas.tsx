@@ -10,7 +10,7 @@ import { drawStrokeToCanvas } from '../../canvas/stroke/freehand';
 import { drawShapeToCanvas, snapShapeEndPoint, computeShapeBounds } from '../../canvas/stroke/shapes';
 import { smoothPen, canStraighten } from '../../canvas/stroke/pen';
 import { simplifyDouglasPeucker } from '../../canvas/stroke/simplify';
-import { cutItem, eraserMask } from '../../canvas/stroke/eraser';
+import { type Cut, cutItem, eraserMask, lassoMask } from '../../canvas/stroke/eraser';
 import { Point, Stroke, ShapeObject, ViewportSize, Camera } from '../../types/canvas';
 import { SpatialItem } from '../../canvas/engine/SpatialIndex';
 import { TextBlock } from '../../types/textblock';
@@ -61,6 +61,7 @@ export const InfiniteCanvas: React.FC = () => {
     addStroke,
     addShape,
     spatialIndex,
+    selectionCuts,
     selectedStrokeIds,
     selectedShapeIds,
     selectedTextBlockIds,
@@ -93,6 +94,7 @@ export const InfiniteCanvas: React.FC = () => {
     addStroke: state.addStroke,
     addShape: state.addShape,
     spatialIndex: state.spatialIndex,
+    selectionCuts: state.selectionCuts,
     selectedStrokeIds: state.selectedStrokeIds,
     selectedShapeIds: state.selectedShapeIds,
     selectedTextBlockIds: state.selectedTextBlockIds,
@@ -491,7 +493,11 @@ export const InfiniteCanvas: React.FC = () => {
     contentFrame.request(renderContentLayer);
   }, [contentFrame, renderContentLayer]);
 
-  const strokeMap = useMemo(() => new Map(strokes.map(stroke => [stroke.id, stroke])), [strokes]);
+  const strokeMap = useMemo(() => {
+    const map = new Map(strokes.map(stroke => [stroke.id, stroke]));
+    for (const cut of selectionCuts) for (const piece of cut.inside) map.set(piece.id, piece);
+    return map;
+  }, [strokes, selectionCuts]);
   const shapeMap = useMemo(() => new Map(shapes.map(shape => [shape.id, shape])), [shapes]);
   const tbMap = useMemo(() => new Map(textBlocks.map(block => [block.id, block])), [textBlocks]);
   // Находим общий bounding box для выделенных элементов
@@ -573,7 +579,15 @@ export const InfiniteCanvas: React.FC = () => {
       ctx.save();
       for (const id of selectedStrokeIds) {
         const stroke = strokeMap.get(id);
-        if (!stroke || stroke.points.length < 2) continue;
+        if (!stroke || !stroke.points.length) continue;
+        if (stroke.points.length === 1) {
+          const p = stroke.points[0];
+          ctx.fillStyle = 'rgba(119, 25, 170, 0.45)';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, stroke.baseWidth / 2 + 4 / camera.zoom, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
 
         // Внешнее акцентное свечение вдоль штриха
         ctx.strokeStyle = 'rgba(119, 25, 170, 0.45)';
@@ -703,6 +717,14 @@ export const InfiniteCanvas: React.FC = () => {
     renderSelectionAndCursorLayer();
   }, [renderSelectionAndCursorLayer, drawSelectionAndCursorLayer]);
 
+  const finishMove = useCallback(() => {
+    const initial = dragInitialSnapshotRef.current;
+    dragInitialSnapshotRef.current = null;
+    moveDragStartRef.current = null;
+    if (initial) commitMoveItems(initial.strokes, initial.shapes, initial.textBlocks);
+    if (containerRef.current) containerRef.current.style.cursor = '';
+  }, [commitMoveItems]);
+
   const triggerMouseChordUndo = useCallback((e: React.MouseEvent | MouseEvent | React.PointerEvent) => {
     clearTimeout(straightTimer.current);
     previewFrame.cancel();
@@ -743,15 +765,8 @@ export const InfiniteCanvas: React.FC = () => {
       useCanvasStore.getState().restoreShapesWithDirty(eraserInitialShapesRef.current);
       eraserInitialShapesRef.current = null;
     }
-    if (dragInitialSnapshotRef.current) {
-      useCanvasStore.getState().spatialIndex.sync([...dragInitialSnapshotRef.current.strokes, ...dragInitialSnapshotRef.current.shapes]);
-      useCanvasStore.setState({
-        strokes: dragInitialSnapshotRef.current.strokes,
-        shapes: dragInitialSnapshotRef.current.shapes,
-        textBlocks: dragInitialSnapshotRef.current.textBlocks,
-      });
-      dragInitialSnapshotRef.current = null;
-    }
+    finishMove();
+    useCanvasStore.getState().endInteraction();
 
     panStartRef.current = null;
     moveDragStartRef.current = null;
@@ -760,7 +775,7 @@ export const InfiniteCanvas: React.FC = () => {
 
     useCanvasStore.getState().undo();
     renderSelectionAndCursorLayer();
-  }, [renderSelectionAndCursorLayer]);
+  }, [renderSelectionAndCursorLayer, finishMove]);
 
   const checkAndHandleMouseChord = useCallback(
     (e: React.MouseEvent | MouseEvent | React.PointerEvent): boolean => {
@@ -1420,7 +1435,12 @@ export const InfiniteCanvas: React.FC = () => {
 
     // Лассо
     if (activeTool === 'lasso') {
-      lassoPointsRef.current.push({ ...worldPos, pressure: 0.5, t: Date.now() });
+      const p = { ...worldPos, pressure: 0.5, t: Date.now() };
+      const path = lassoPointsRef.current;
+      if (useCanvasStore.getState().lassoMode === 'rectangle' && path.length) {
+        const a = path[0];
+        lassoPointsRef.current = [a, { ...a, x: p.x }, p, { ...a, y: p.y }];
+      } else path.push(p);
 
       previewFrame.request(() => {
         const selCanvas = selectionCanvasRef.current;
@@ -1441,6 +1461,7 @@ export const InfiniteCanvas: React.FC = () => {
               if (i === 0) ctx.moveTo(p.x, p.y);
               else ctx.lineTo(p.x, p.y);
             }
+            ctx.closePath();
             ctx.stroke();
             ctx.restore();
           }
@@ -1486,18 +1507,7 @@ export const InfiniteCanvas: React.FC = () => {
     }
 
     if (moveDragStartRef.current) {
-      moveDragStartRef.current = null;
-      if (dragInitialSnapshotRef.current) {
-        commitMoveItems(
-          dragInitialSnapshotRef.current.strokes,
-          dragInitialSnapshotRef.current.shapes,
-          dragInitialSnapshotRef.current.textBlocks
-        );
-        dragInitialSnapshotRef.current = null;
-      }
-      if (containerRef.current) {
-        containerRef.current.style.cursor = '';
-      }
+      finishMove();
       releasePointerCaptureSafely(e);
       return;
     }
@@ -1609,60 +1619,32 @@ export const InfiniteCanvas: React.FC = () => {
     // Завершение лассо: вычисляем выделенные элементы
     if (activeTool === 'lasso') {
       const lassoPts = lassoPointsRef.current;
-      let pathLength = 0;
-      for (let i = 1; i < lassoPts.length; i++) {
-        pathLength += Math.hypot(lassoPts[i].x - lassoPts[i - 1].x, lassoPts[i].y - lassoPts[i - 1].y);
-      }
-
-      // Если лассо слишком короткое (< 30px) или меньше 4 точек (обычный клик или дрожание мыши),
-      // не захватываем ничего! Это был просто клик на холсте для сброса выделения.
-      if (lassoPts.length >= 4 && pathLength >= 30) {
-        const lassoBounds = Viewport.computeBounds(lassoPts);
-        const candidates = spatialIndex.query(lassoBounds);
-        const selectedStrokes: string[] = [];
-        const selectedShapes: string[] = [];
-        const selectedTextBlocks: string[] = [];
-
-        for (const item of candidates) {
-          if ('points' in item) {
-            const pts = item.points;
-            if (pts.length > 0) {
-              let insideCount = 0;
-              for (const p of pts) {
-                if (isPointInPolygon(p, lassoPts)) insideCount++;
-              }
-              if (insideCount / pts.length >= 0.4) {
-                selectedStrokes.push(item.id);
-              }
-            }
-          } else if ('type' in item) {
-            const mid = { x: (item.anchor.x + item.end.x) / 2, y: (item.anchor.y + item.end.y) / 2 };
-            const anchorIn = isPointInPolygon(item.anchor, lassoPts);
-            const endIn = isPointInPolygon(item.end, lassoPts);
-            const midIn = isPointInPolygon(mid, lassoPts);
-            if ((anchorIn ? 1 : 0) + (endIn ? 1 : 0) + (midIn ? 1 : 0) >= 2) {
-              selectedShapes.push(item.id);
-            }
+      const mode = useCanvasStore.getState().lassoMode;
+      const vertices = mode === 'rectangle' ? lassoPts : simplifyDouglasPeucker(lassoPts, .35 / camera.zoom);
+      const bounds = Viewport.computeBounds(vertices, 0);
+      if (vertices.length >= 3 && (bounds.maxX - bounds.minX) * camera.zoom >= 2 &&
+          (bounds.maxY - bounds.minY) * camera.zoom >= 2) {
+        const mask = lassoMask(vertices);
+        const ids: string[] = [], shapeIds: string[] = [], textIds: string[] = [];
+        const cuts: Cut[] = [];
+        for (const item of spatialIndex.query(bounds)) {
+          const cut = cutItem(item, mask);
+          if (!cut) continue;
+          if (mode === 'objects' || !cut.outside.length) {
+            if ('points' in item) ids.push(item.id);
+            else shapeIds.push(item.id);
+          } else {
+            cuts.push(cut);
+            for (const fragment of cut.inside) ids.push(fragment.id);
           }
         }
-
-        // Захватываем текстовые блоки внутри контура лассо
+        // Editable text and embedded images stay whole.
         for (const tb of textBlocks) {
           const h = textBlockHeights[tb.id] || tb.height || 60;
-          const center = { x: tb.x + tb.width / 2, y: tb.y + h / 2 };
-          if (isPointInPolygon(center, lassoPts)) {
-            selectedTextBlocks.push(tb.id);
-          }
+          if (mask.region.contains({ x: tb.x + tb.width / 2, y: tb.y + h / 2 })) textIds.push(tb.id);
         }
-
-        if (selectedStrokes.length > 0 || selectedShapes.length > 0 || selectedTextBlocks.length > 0) {
-          setSelection(selectedStrokes, selectedShapes, selectedTextBlocks);
-        } else {
-          clearSelection();
-        }
-      } else {
-        clearSelection();
-      }
+        setSelection(ids, shapeIds, textIds, cuts);
+      } else clearSelection();
 
       lassoPointsRef.current = [];
       const selCanvas = selectionCanvasRef.current;
@@ -1678,6 +1660,7 @@ export const InfiniteCanvas: React.FC = () => {
   // Отмена незавершённого одиночного штриха (буферизация при двухпальцевом жесте или palm rejection)
   const cancelActiveStroke = useCallback(() => {
     if (eraserInitialStrokesRef.current) finalizeEraserGesture();
+    if (dragInitialSnapshotRef.current) finishMove();
     clearTimeout(straightTimer.current);
     previewFrame.cancel();
     useCanvasStore.getState().endInteraction();
@@ -1698,7 +1681,7 @@ export const InfiniteCanvas: React.FC = () => {
       }
     }
     renderSelectionAndCursorLayer();
-  }, [renderSelectionAndCursorLayer, finalizeEraserGesture]);
+  }, [renderSelectionAndCursorLayer, finalizeEraserGesture, finishMove]);
 
   const gestureManagerRef = useRef<GestureManager | null>(null);
   useEffect(() => {
@@ -1946,20 +1929,3 @@ export const InfiniteCanvas: React.FC = () => {
     </div>
   );
 };
-
-/**
- * Алгоритм Ray-casting для проверки принадлежности точки полигону лассо
- */
-function isPointInPolygon(point: { x: number; y: number }, polygon: Point[]): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const xi = polygon[i].x;
-    const yi = polygon[i].y;
-    const xj = polygon[j].x;
-    const yj = polygon[j].y;
-
-    const intersect = yi > point.y !== yj > point.y && point.x < ((xj - xi) * (point.y - yi)) / (yj - yi) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}

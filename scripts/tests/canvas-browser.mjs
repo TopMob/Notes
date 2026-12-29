@@ -72,6 +72,54 @@ try {
     await page.evaluate(()=>window.stack.undo());
     assert.deepEqual(await counts(),[0,0]);
   }
+  // The two sample endpoints are both outside the lasso.
+  const drag = async (x,y,toX,toY) => {
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(toX,toY); await page.mouse.up();
+  };
+  const selection = () => page.evaluate(()=>{
+    const s=window.store.getState();
+    return {cuts:s.selectionCuts.length,shapes:s.shapes.length,selected:s.selectedStrokeIds.length,
+      strokes:s.strokes.map(stroke=>stroke.points.map(p=>[p.x+600,p.y+400]))};
+  });
+  for (const tool of ['shape','pen']) {
+    await page.evaluate(tool=>window.store.getState().setActiveTool(tool),tool);
+    await drag(100,200,700,200);
+    const original=await selection();
+    const selectMiddle = async mode => {
+      await page.evaluate(mode=>{
+        window.store.getState().clearSelection();
+        window.store.setState({activeTool:'lasso',lassoMode:mode});
+      },mode);
+      if (mode==='rectangle') return drag(300,170,500,230);
+      await page.mouse.move(300,170); await page.mouse.down();
+      for (const [x,y] of [[500,170],[500,230],[300,230],[300,170]]) await page.mouse.move(x,y);
+      await page.mouse.up();
+    };
+    await selectMiddle('partial');
+    assert.equal((await selection()).cuts,1);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await selection(),original);
+    await selectMiddle('rectangle');
+    await drag(400,200,400,280);
+    const moved=await selection();
+    assert.deepEqual(moved.strokes,[[[100,200],[300,200]],[[500,200],[700,200]],[[300,280],[500,280]]]);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await selection(),original);
+    await page.evaluate(()=>window.stack.redo());
+    assert.deepEqual((await selection()).strokes,moved.strokes);
+    await page.evaluate(()=>window.stack.undo());
+    await selectMiddle('partial');
+    await page.keyboard.press('Delete');
+    assert.deepEqual((await selection()).strokes,moved.strokes.slice(0,2));
+    await page.evaluate(()=>window.stack.undo());
+    assert.equal((await selection()).cuts,1);
+    await selectMiddle('objects');
+    assert.equal((await selection()).cuts,0);
+    await drag(400,200,400,280);
+    assert.equal(await page.evaluate(()=>{const s=window.store.getState();return (s.shapes[0]?.anchor??s.strokes[0].points[0]).y;}),-120);
+    await page.evaluate(()=>{window.stack.undo();window.stack.undo();window.store.getState().clearSelection();});
+  }
   await page.evaluate(()=>window.store.getState().setActiveTool('cursor'));
   let rect=await block.boundingBox(); assert.equal(rect.x,700); assert.equal(rect.y,480);
   await content.click(); await page.keyboard.press('End'); await page.keyboard.type(' typed');
