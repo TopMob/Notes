@@ -48,6 +48,21 @@ export function drawStrokeToCanvas(ctx: CanvasRenderingContext2D, stroke: Stroke
     ctx.globalCompositeOperation = 'multiply';
   }
 
+  if (stroke.pathMode === 'fill') {
+    ctx.beginPath();
+    for (const p of stroke.points) {
+      if (p.ringStart) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+    ctx.fill('evenodd');
+    ctx.restore();
+    return;
+  }
+  if (stroke.dashOffset !== undefined) {
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = stroke.dashOffset;
+  }
+
   if (stroke.pathMode === 'polyline' && stroke.pressureStrength) {
     // Taper each segment and join with round discs in one fill.
     const radius = (p: Stroke['points'][number]) => stroke.baseWidth / 2 *

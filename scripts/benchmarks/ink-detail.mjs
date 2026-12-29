@@ -35,10 +35,11 @@ try {
   await page.getByTitle('Ластик (ПКМ на холсте также включает быстрый ластик)',{exact:true}).click();
   await page.mouse.click(x+250,y+100);
   const erased = await count();
-  assert.equal(erased.tool,'point-eraser');
+  assert.deepEqual(erased,{tool:'point-eraser',shapes:0,strokes:1});
   await page.getByTitle('Отменить (Ctrl+Z)',{exact:true}).click();
   const restored = await count();
   assert.equal(restored.shapes,1);
+  assert.equal(restored.strokes,0);
   console.log({before,erased,restored});
 
   await page.getByTitle('Перо для рукописного ввода',{exact:true}).click();

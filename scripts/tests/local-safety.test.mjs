@@ -279,3 +279,55 @@ test('four-quadrant axes render and erase on both sides of the origin, including
   drawShapeToCanvas(ctx, { ...shape, axisMode: undefined });
   assert.deepEqual(lines, [[[0, 160], [0, 0]], [[0, 160], [200, 160]]], 'old graph origins must stay aligned');
 });
+
+const { eraserMask, cutItem } = loadModule('src/canvas/stroke/eraser.ts');
+const sampleShape = type => ({
+  type, id:'shape', pageId:'p', style:{color:'red',width:2}, createdAt:17,
+  anchor:{x:0,y:0,t:0,pressure:.5}, end:{x:100,y:['line','arrow'].includes(type)?0:100,t:1,pressure:.5},
+  bounds:{minX:-2,minY:-2,maxX:102,maxY:102},
+});
+
+test('partial erasing preserves all five shape outlines and filled arrow tips',()=>{
+  for (const [type,y] of [['line',0],['arrow',0],['rect',0],['ellipse',0],['axis',100]]) {
+    const source=sampleShape(type), pos={x:50,y};
+    const cut=cutItem(source,eraserMask(pos,pos,5,2));
+    assert.ok(cut?.inside.length && cut.outside.length,type);
+    assert.ok(cut.outside.every(s=>s.baseWidth===2 && s.color==='red' && s.createdAt===17));
+    assert.equal(cut.outside.filter(s=>s.pathMode==='fill').length,type==='arrow'?1:type==='axis'?2:0);
+    for(const s of cut.outside) assert.equal(cutItem(s,eraserMask(pos,pos,4.9,2)),null);
+    if(type==='rect'||type==='ellipse') assert.equal(cut.outside.length,1);
+    assert.equal(cutItem(source,eraserMask({x:60,y:40},{x:60,y:40},2,2)),null);
+  }
+  const pos={x:93,y:2};
+  const cut=cutItem(sampleShape('arrow'),eraserMask(pos,pos,1,2));
+  assert.ok(cut.inside.some(s=>s.pathMode==='fill'));
+  assert.ok(cut.outside.some(s=>s.pathMode==='fill'));
+});
+
+test('shape conversion, second cut, undo and redo save only touched records',async()=>{
+  const writes=[],store=canvas(async (_,diff)=>writes.push(diff));
+  const shape=sampleShape('line'), other=stroke('other');
+  store.setState({shapes:[shape],strokes:[other]});
+  const state=store.getState();
+  state.spatialIndex.sync([shape,other]);
+  for(const x of [70,30]){
+    const item=state.spatialIndex.query({minX:x,minY:0,maxX:x,maxY:0})[0];
+    const cut=cutItem(item,eraserMask({x,y:-20},{x,y:20},5,2));
+    state.replaceInk([item],cut.outside);
+    await state.flushSave();
+  }
+  state.commitErase(state.strokes,state.shapes);
+  assert.equal(store.getState().strokes.length,4);
+  assert.deepEqual(writes[0].shapes.deleteIds,['shape']);
+  assert.ok(writes.every(d=>!d.strokes.put.some(s=>s.id==='other')));
+  state.undo();
+  await state.flushSave();
+  assert.deepEqual(store.getState().shapes,[shape]);
+  assert.deepEqual(store.getState().strokes,[other]);
+  assert.equal(writes.at(-1).strokes.deleteIds.length,3);
+  assert.equal(writes.at(-1).shapes.put[0],shape);
+  state.redo();
+  await state.flushSave();
+  assert.equal(store.getState().shapes.length,0);
+  assert.equal(store.getState().strokes.length,4);
+});

@@ -12,6 +12,11 @@ export class CommandStack {
 
   execute(cmd: Command): void {
     cmd.execute();
+    this.record(cmd);
+  }
+
+  // Gestures already applied during pointer movement must not run twice.
+  record(cmd: Command): void {
     this.undoStack.push(cmd);
     if (this.undoStack.length > this.maxDepth) {
       this.undoStack.shift();

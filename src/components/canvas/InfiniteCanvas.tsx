@@ -7,10 +7,10 @@ import { Viewport } from '../../canvas/engine/Viewport';
 import { BackgroundLayer } from './BackgroundLayer';
 import { TextOverlay } from '../text/TextOverlay';
 import { drawStrokeToCanvas } from '../../canvas/stroke/freehand';
-import { drawShapeToCanvas, snapShapeEndPoint, computeShapeBounds, isShapeHitByEraser } from '../../canvas/stroke/shapes';
+import { drawShapeToCanvas, snapShapeEndPoint, computeShapeBounds } from '../../canvas/stroke/shapes';
 import { smoothPen, canStraighten } from '../../canvas/stroke/pen';
 import { simplifyDouglasPeucker } from '../../canvas/stroke/simplify';
-import { erasePointsFromStroke } from '../../canvas/stroke/eraser';
+import { cutItem, eraserMask } from '../../canvas/stroke/eraser';
 import { Point, Stroke, ShapeObject, ViewportSize, Camera } from '../../types/canvas';
 import { SpatialItem } from '../../canvas/engine/SpatialIndex';
 import { TextBlock } from '../../types/textblock';
@@ -59,10 +59,7 @@ export const InfiniteCanvas: React.FC = () => {
     textBlocks,
     textBlockHeights,
     addStroke,
-    deleteStrokesSilent,
-    replaceStrokesSilent,
     addShape,
-    deleteShapesSilent,
     spatialIndex,
     selectedStrokeIds,
     selectedShapeIds,
@@ -94,10 +91,7 @@ export const InfiniteCanvas: React.FC = () => {
     textBlocks: state.textBlocks,
     textBlockHeights: state.textBlockHeights,
     addStroke: state.addStroke,
-    deleteStrokesSilent: state.deleteStrokesSilent,
-    replaceStrokesSilent: state.replaceStrokesSilent,
     addShape: state.addShape,
-    deleteShapesSilent: state.deleteShapesSilent,
     spatialIndex: state.spatialIndex,
     selectedStrokeIds: state.selectedStrokeIds,
     selectedShapeIds: state.selectedShapeIds,
@@ -138,6 +132,7 @@ export const InfiniteCanvas: React.FC = () => {
     shapes: ShapeObject[];
     textBlocks: TextBlock[];
   } | null>(null);
+  const previousErase = useRef<{ x: number; y: number } | null>(null);
   const eraserInitialStrokesRef = useRef<Stroke[] | null>(null);
   const eraserInitialShapesRef = useRef<ShapeObject[] | null>(null);
   const cursorWorldPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -555,23 +550,8 @@ export const InfiniteCanvas: React.FC = () => {
     const candidates = spatialIndex.query(searchRange);
     for (let i = candidates.length - 1; i >= 0; i--) {
       const item = candidates[i];
-      if ('points' in item) {
-        for (const p of item.points) {
-          if (Math.hypot(p.x - worldPos.x, p.y - worldPos.y) <= hitRadius + item.baseWidth / 2) {
-            return item;
-          }
-        }
-      } else if ('type' in item) {
-        const bounds = item.bounds;
-        if (
-          worldPos.x >= bounds.minX - hitRadius &&
-          worldPos.x <= bounds.maxX + hitRadius &&
-          worldPos.y >= bounds.minY - hitRadius &&
-          worldPos.y <= bounds.maxY + hitRadius
-        ) {
-          return item;
-        }
-      }
+      const width = 'points' in item ? item.baseWidth : item.style.width;
+      if (cutItem(item, eraserMask(worldPos, worldPos, hitRadius, width))) return item;
     }
     return null;
   }, [camera.zoom, spatialIndex]);
@@ -710,6 +690,7 @@ export const InfiniteCanvas: React.FC = () => {
     penWidth,
     penColor,
     highlighterWidth,
+    eraserSize,
   ]);
 
   const selectionDrawRef = useRef(drawSelectionAndCursorLayer);
@@ -849,6 +830,11 @@ export const InfiniteCanvas: React.FC = () => {
     const onWheelNative = (e: WheelEvent) => {
       e.preventDefault();
 
+      const state = useCanvasStore.getState();
+      if (e.altKey && (isRightClickEraserRef.current || state.activeTool.endsWith('-eraser'))) {
+        state.setEraserSize(Math.min(80, Math.max(1, state.eraserSize - Math.sign(e.deltaY))));
+        return;
+      }
       const rect = container.getBoundingClientRect();
       const screenPoint = {
         x: e.clientX - rect.left,
@@ -999,11 +985,12 @@ export const InfiniteCanvas: React.FC = () => {
       }
       if (rightClickAction === 'point-eraser' || rightClickAction === 'stroke-eraser') {
         isPointerDownRef.current = true;
+        clearSelection();
         isRightClickEraserRef.current = true;
         eraserInitialStrokesRef.current = [...useCanvasStore.getState().strokes];
         eraserInitialShapesRef.current = [...useCanvasStore.getState().shapes];
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-        handleEraserErase(worldPos);
+        handleEraserErase(worldPos, true);
         cursorWorldPosRef.current = worldPos;
         renderSelectionAndCursorLayer();
         return;
@@ -1166,7 +1153,7 @@ export const InfiniteCanvas: React.FC = () => {
       eraserInitialStrokesRef.current = [...useCanvasStore.getState().strokes];
       eraserInitialShapesRef.current = [...useCanvasStore.getState().shapes];
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      handleEraserErase(worldPos);
+      handleEraserErase(worldPos, true);
       return;
     }
 
@@ -1205,70 +1192,29 @@ export const InfiniteCanvas: React.FC = () => {
     }
   };
 
-  const handleEraserErase = (worldPos: { x: number; y: number }) => {
-    const eraserRadius = (eraserSize || 16) / camera.zoom;
-    const searchRange = {
-      minX: worldPos.x - eraserRadius - 10,
-      minY: worldPos.y - eraserRadius - 10,
-      maxX: worldPos.x + eraserRadius + 10,
-      maxY: worldPos.y + eraserRadius + 10,
-    };
-
-    const candidates = spatialIndex.query(searchRange);
-
-    // Стирание фигур (удаляются целиком при касании ластиком как в OneNote)
-    const shapesToDelete: string[] = [];
+  const handleEraserErase = (pos: { x: number; y: number }, start = false) => {
+    const state = useCanvasStore.getState();
+    const radius = state.eraserSize / camera.zoom;
+    const from = start ? pos : previousErase.current ?? pos;
+    previousErase.current = pos;
+    if (!start && from.x === pos.x && from.y === pos.y) return;
+    // Arrowheads can extend outside the shaft's stored bounds.
+    const pad = radius + 25;
+    const candidates = spatialIndex.query({
+      minX: Math.min(from.x, pos.x) - pad, minY: Math.min(from.y, pos.y) - pad,
+      maxX: Math.max(from.x, pos.x) + pad, maxY: Math.max(from.y, pos.y) + pad,
+    });
+    const pointMode = (isRightClickEraserRef.current ? rightClickAction : activeTool) === 'point-eraser';
+    const removed: SpatialItem[] = [], fragments: Stroke[] = [];
     for (const item of candidates) {
-      if ('type' in item) {
-        if (isShapeHitByEraser(item as ShapeObject, worldPos, eraserRadius)) {
-          shapesToDelete.push(item.id);
-        }
-      }
+      if (state.markerOnly && (!('tool' in item) || item.tool !== 'highlighter')) continue;
+      const width = 'points' in item ? item.baseWidth : item.style.width;
+      const cut = cutItem(item, eraserMask(from, pos, radius, width));
+      if (!cut) continue;
+      removed.push(item);
+      if (pointMode) fragments.push(...cut.outside);
     }
-    if (shapesToDelete.length > 0) {
-      deleteShapesSilent(shapesToDelete);
-    }
-
-    const isPointMode = isRightClickEraserRef.current
-      ? (rightClickAction === 'point-eraser')
-      : (activeTool === 'point-eraser');
-
-    if (isPointMode) {
-      const strokesToReplace = new Map<string, Stroke[]>();
-      let modified = false;
-
-      for (const item of candidates) {
-        if ('points' in item) {
-          const splitStrokes = erasePointsFromStroke(item, worldPos, eraserRadius);
-          if (splitStrokes.length !== 1 || splitStrokes[0].points.length !== item.points.length) {
-            strokesToReplace.set(item.id, splitStrokes);
-            modified = true;
-          }
-        }
-      }
-
-      if (modified) {
-        replaceStrokesSilent(strokesToReplace);
-      }
-    } else {
-      // Поштриховой ластик
-      const toDelete: string[] = [];
-      for (const item of candidates) {
-        if ('points' in item) {
-          for (const p of item.points) {
-            const dist = Math.hypot(p.x - worldPos.x, p.y - worldPos.y);
-            if (dist < eraserRadius + item.baseWidth / 2) {
-              toDelete.push(item.id);
-              break;
-            }
-          }
-        }
-      }
-
-      if (toDelete.length > 0) {
-        deleteStrokesSilent(toDelete);
-      }
-    }
+    state.replaceInk(removed, fragments);
   };
 
   const inkPath = (raw: Point[]): Pick<Stroke, 'points' | 'pathMode' | 'pressureStrength'> => {
@@ -1504,38 +1450,13 @@ export const InfiniteCanvas: React.FC = () => {
     }
   };
 
-  const finalizeEraserGesture = useCallback((isRmb: boolean) => {
-    const prevStrokes = eraserInitialStrokesRef.current;
-    const prevShapes = eraserInitialShapesRef.current;
-    const currStrokes = useCanvasStore.getState().strokes;
-    const currShapes = useCanvasStore.getState().shapes;
-
+  const finalizeEraserGesture = useCallback(() => {
+    const strokes = eraserInitialStrokesRef.current;
+    const shapes = eraserInitialShapesRef.current;
+    previousErase.current = null;
     eraserInitialStrokesRef.current = null;
     eraserInitialShapesRef.current = null;
-
-    const isStrokesDiff =
-      !!prevStrokes &&
-      (prevStrokes.length !== currStrokes.length ||
-        prevStrokes.some((s, idx) => s.id !== currStrokes[idx]?.id || s.points.length !== currStrokes[idx]?.points.length));
-
-    const isShapesDiff =
-      !!prevShapes &&
-      (prevShapes.length !== currShapes.length ||
-        prevShapes.some((sh, idx) => sh.id !== currShapes[idx]?.id));
-
-    if (isStrokesDiff || isShapesDiff) {
-      globalCommandStack.execute({
-        execute: () => {
-          if (isStrokesDiff) useCanvasStore.getState().restoreStrokesWithDirty(currStrokes);
-          if (isShapesDiff) useCanvasStore.getState().restoreShapesWithDirty(currShapes);
-        },
-        undo: () => {
-          if (prevStrokes && isStrokesDiff) useCanvasStore.getState().restoreStrokesWithDirty(prevStrokes);
-          if (prevShapes && isShapesDiff) useCanvasStore.getState().restoreShapesWithDirty(prevShapes);
-        },
-        description: isRmb ? 'Стирание ПКМ-ластиком' : 'Стирание ластиком',
-      });
-    }
+    if (strokes && shapes) useCanvasStore.getState().commitErase(strokes, shapes);
   }, []);
 
   const releasePointerCaptureSafely = (e: React.PointerEvent | PointerEvent) => {
@@ -1581,9 +1502,14 @@ export const InfiniteCanvas: React.FC = () => {
       return;
     }
 
+    if (eraserInitialStrokesRef.current && e.type === 'pointerup') {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (rect) handleEraserErase(Viewport.screenToWorld({ x: e.clientX - rect.left, y: e.clientY - rect.top }, camera, viewportSize));
+    }
+
     // Завершение ПКМ ластика
     if (isRightClickEraserRef.current) {
-      finalizeEraserGesture(true);
+      finalizeEraserGesture();
       isRightClickEraserRef.current = false;
       isPointerDownRef.current = false;
       renderSelectionAndCursorLayer();
@@ -1675,7 +1601,7 @@ export const InfiniteCanvas: React.FC = () => {
 
     // Завершение ластика: фиксируем действие в стеке отмены (Ctrl+Z)
     if (activeTool === 'stroke-eraser' || activeTool === 'point-eraser') {
-      finalizeEraserGesture(false);
+      finalizeEraserGesture();
       renderSelectionAndCursorLayer();
       return;
     }
@@ -1751,6 +1677,7 @@ export const InfiniteCanvas: React.FC = () => {
 
   // Отмена незавершённого одиночного штриха (буферизация при двухпальцевом жесте или palm rejection)
   const cancelActiveStroke = useCallback(() => {
+    if (eraserInitialStrokesRef.current) finalizeEraserGesture();
     clearTimeout(straightTimer.current);
     previewFrame.cancel();
     useCanvasStore.getState().endInteraction();
@@ -1771,7 +1698,7 @@ export const InfiniteCanvas: React.FC = () => {
       }
     }
     renderSelectionAndCursorLayer();
-  }, [renderSelectionAndCursorLayer]);
+  }, [renderSelectionAndCursorLayer, finalizeEraserGesture]);
 
   const gestureManagerRef = useRef<GestureManager | null>(null);
   useEffect(() => {

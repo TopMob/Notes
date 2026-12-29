@@ -2,6 +2,7 @@ export interface Point {
   x: number;
   y: number;
   pressure: number;
+  ringStart?: boolean;
   tiltX?: number;
   tiltY?: number;
   t: number;
@@ -28,7 +29,8 @@ export type ShapeType = 'line' | 'arrow' | 'rect' | 'ellipse' | 'axis';
 
 export interface Stroke {
   // Legacy ink without a path mode keeps its perfect-freehand rendering.
-  pathMode?: 'polyline';
+  pathMode?: 'polyline' | 'fill';
+  dashOffset?: number;
   pressureStrength?: number;
   id: string;
   pageId: string;

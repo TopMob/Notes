@@ -16,7 +16,7 @@ import {
   loadPageData,
   PageDiff,
 } from '../db/storage';
-import { SpatialIndex } from '../canvas/engine/SpatialIndex';
+import { type SpatialItem, SpatialIndex } from '../canvas/engine/SpatialIndex';
 import { globalCommandStack } from '../canvas/history/CommandStack';
 import { recordAssetHistory, resetAssetHistory } from '../db/assetHistory';
 
@@ -156,6 +156,9 @@ interface CanvasState {
 
   loadPage: (pageId: string | null, initialCamera?: Camera, initialBg?: CanvasBackground) => Promise<void>;
 
+  replaceInk: (remove: SpatialItem[], add: SpatialItem[]) => void;
+  commitErase: (strokes: Stroke[], shapes: ShapeObject[]) => void;
+  markerOnly: boolean;
   addStroke: (stroke: Stroke) => void;
   removeStroke: (strokeId: string) => void;
   deleteStrokes: (strokeIds: string[]) => void;
@@ -391,7 +394,63 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     return edit;
   };
 
+  // Ink and shape changes share one page diff, including conversions between stores.
+  const replaceInk = (remove: SpatialItem[], add: SpatialItem[]) => {
+    const { currentPageId, strokes, shapes } = get();
+    if (!currentPageId || (!remove.length && !add.length)) return;
+    const dirty = getOrCreateDirty(currentPageId);
+    const removed = new Set(remove.map(item => item.id));
+    const nextStrokes = strokes.filter(s => !removed.has(s.id));
+    const nextShapes = shapes.filter(s => !removed.has(s.id));
+    for (const item of remove) {
+      spatialIndex.remove(item.id);
+      if ('points' in item) {
+        dirty.strokesPut.delete(item.id);
+        dirty.strokesDelete.add(item.id);
+      } else {
+        dirty.shapesPut.delete(item.id);
+        dirty.shapesDelete.add(item.id);
+      }
+    }
+    for (const item of add) {
+      spatialIndex.insert(item);
+      if ('points' in item) {
+        nextStrokes.push(item);
+        dirty.strokesDelete.delete(item.id);
+        dirty.strokesPut.set(item.id, item);
+      } else {
+        nextShapes.push(item);
+        dirty.shapesDelete.delete(item.id);
+        dirty.shapesPut.set(item.id, item);
+      }
+    }
+    set({ strokes: nextStrokes, shapes: nextShapes });
+    scheduleSave(currentPageId);
+  };
+
+  const inkChange = (strokes: Stroke[], shapes: ShapeObject[]) => {
+    const state = get();
+    const before = new Set<SpatialItem>([...strokes, ...shapes]);
+    const after = new Set<SpatialItem>([...state.strokes, ...state.shapes]);
+    const removed = [...before].filter(item => !after.has(item));
+    const added = [...after].filter(item => !before.has(item));
+    if (!removed.length && !added.length) return null;
+    const pageId = state.currentPageId;
+    const apply = (remove: SpatialItem[], add: SpatialItem[]) => {
+      if (get().currentPageId !== pageId) return;
+      get().clearSelection();
+      replaceInk(remove, add);
+    };
+    return { execute: () => apply(removed, added), undo: () => apply(added, removed) };
+  };
+
   return {
+    markerOnly: false,
+    replaceInk,
+    commitErase: (strokes, shapes) => {
+      const change = inkChange(strokes, shapes);
+      if (change) globalCommandStack.record({ ...change, description: 'Стирание ластиком' });
+    },
     canUndo: false,
     canRedo: false,
     undo: () => globalCommandStack.undo(),

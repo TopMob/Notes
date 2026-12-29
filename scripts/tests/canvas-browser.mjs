@@ -66,7 +66,7 @@ try {
     await page.mouse.up({button:'right'});
     await page.evaluate(()=>window.store.getState().flushSave());
     assert.deepEqual(await page.evaluate(()=>window.store.getState().getUnsavedPageIds()),[]);
-    assert.deepEqual(await counts(),tool==='shape'?[0,0]:[0,2]);
+    assert.deepEqual(await counts(),[0,2]);
     await page.evaluate(()=>window.stack.undo());
     assert.deepEqual(await counts(),before);
     await page.evaluate(()=>window.stack.undo());

@@ -16,7 +16,7 @@ function distToSegment(p: { x: number; y: number }, a: { x: number; y: number },
   return Math.hypot(p.x - (a.x + t * (b.x - a.x)), p.y - (a.y + t * (b.y - a.y)));
 }
 
-function axisGeometry(shape: ShapeObject) {
+export function axisGeometry(shape: ShapeObject) {
   const left = Math.min(shape.anchor.x, shape.end.x), right = Math.max(shape.anchor.x, shape.end.x);
   const top = Math.min(shape.anchor.y, shape.end.y), bottom = Math.max(shape.anchor.y, shape.end.y);
   // Existing notes keep their original origin and alignment with drawn graphs.

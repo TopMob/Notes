@@ -38,6 +38,7 @@ export const RibbonDraw: React.FC = () => {
     smoothing,
     setPenWidth,
     eraserSize,
+    markerOnly,
     setEraserSize,
     quickColors,
     updateQuickColor,
@@ -74,6 +75,7 @@ export const RibbonDraw: React.FC = () => {
     smoothing: state.smoothing,
     setPenWidth: state.setPenWidth,
     eraserSize: state.eraserSize,
+    markerOnly: state.markerOnly,
     setEraserSize: state.setEraserSize,
     quickColors: state.quickColors,
     updateQuickColor: state.updateQuickColor,
@@ -224,7 +226,7 @@ export const RibbonDraw: React.FC = () => {
           >
             <Eraser size={16} />
             <span className="tool-btn-label">
-              {activeTool === 'stroke-eraser' ? 'Поштриховой' : 'Ластик'}
+              {markerOnly ? 'Только маркер' : activeTool === 'stroke-eraser' ? 'Поштриховой' : 'Ластик'}
             </span>
             <ChevronDown size={11} className="chevron" />
           </button>
@@ -233,7 +235,7 @@ export const RibbonDraw: React.FC = () => {
             isOpen={isEraserMenuOpen}
             onClose={() => setIsEraserMenuOpen(false)}
             anchorRef={eraserBtnRef}
-            minWidth={180}
+            minWidth={242}
           >
             <button
               className={`dropdown-item ${activeTool === 'point-eraser' ? 'active' : ''}`}
@@ -251,15 +253,20 @@ export const RibbonDraw: React.FC = () => {
                 setIsEraserMenuOpen(false);
               }}
             >
-              <span>Поштриховой ластик</span>
+              <span>Ластик целых объектов</span>
             </button>
+            <label className="dropdown-item">
+              <input type="checkbox" checked={markerOnly}
+                onChange={e => useCanvasStore.setState({ markerOnly: e.target.checked })} />
+              Только маркер (и для ПКМ)
+            </label>
 
             <div style={{ padding: '6px 12px 6px', borderTop: '1px solid var(--hairline)', marginTop: '4px' }}>
               <div style={{ fontSize: '11px', color: 'var(--ink-secondary)', marginBottom: '6px' }}>
-                Размер (и для ПКМ): {eraserSize}px
+                Радиус · {eraserSize} px · Alt + колесо
               </div>
               <div style={{ display: 'flex', gap: '4px' }}>
-                {[8, 16, 24, 36, 48].map((s) => (
+                {[2, 4, 8, 16, 24, 36, 48].map((s) => (
                   <button
                     key={s}
                     type="button"
