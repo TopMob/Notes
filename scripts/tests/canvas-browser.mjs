@@ -46,6 +46,25 @@ try {
   await page.goto(server.resolvedUrls.local[0]+'__canvas-test');
   const block=page.locator('.text-block-container'); const content=page.locator('.text-block-content');
   await content.waitFor();
+  await page.evaluate(()=>window.store.setState({activeTool:'pen',pressureStrength:1,penWidth:10}));
+  const input=await context.newCDPSession(page);
+  for(const [type,x,force] of [['mousePressed',100,.1],['mouseMoved',200,.5],['mouseMoved',300,1],['mouseReleased',300,0]]) {
+    await input.send('Input.dispatchMouseEvent',{type,x,y:260,pointerType:'pen',button:'left',buttons:force?1:0,force});
+  }
+  await page.waitForFunction(()=>window.store.getState().strokes.length===1);
+  const widths=await page.evaluate(async()=>{
+    const s=window.store.getState().strokes[0];
+    const {drawStrokeToCanvas}=await import('/src/canvas/stroke/freehand.ts');
+    const canvas=document.createElement('canvas');canvas.width=400;canvas.height=40;
+    const ctx=canvas.getContext('2d');ctx.translate(600,160);
+    drawStrokeToCanvas(ctx,s);
+    return [100,200,300].map(x=>{
+      const data=ctx.getImageData(x,0,1,40).data;
+      return data.filter((a,i)=>i%4===3 && a>=128).length;
+    });
+  });
+  assert.ok(widths[0]<widths[1] && widths[1]<widths[2],JSON.stringify(widths));
+  await page.evaluate(()=>{window.stack.undo();window.store.setState({pressureStrength:0,penWidth:1.5});});
   for (const tool of ['shape','pen']) {
     await page.evaluate(tool=>{
       window.store.getState().setShapeType('line');
@@ -212,6 +231,11 @@ try {
   assert.ok(await page.evaluate(()=>window.store.getState().strokes.length)<originalInk.length);
   await page.evaluate(()=>window.stack.undo());await matchFullDraw();
   assert.deepEqual(await page.evaluate(()=>window.store.getState().strokes),originalInk);
+  // Marker-only erasing crosses coincident ink in one fast move.
+  await page.evaluate(()=>window.store.setState({activeTool:'stroke-eraser',markerOnly:true}));
+  await drag(100,50,100,170);
+  assert.deepEqual(await page.evaluate(()=>window.store.getState().strokes),originalInk.filter(s=>s.tool!=='highlighter'));
+  await page.evaluate(()=>{window.stack.undo();window.store.setState({markerOnly:false});});
   await page.evaluate(()=>window.store.getState().setActiveTool('pen'));
   // Leaving during a held stroke commits it on the original page before loading.
   const committedIds=await page.evaluate(()=>window.store.getState().strokes.map(s=>s.id));
@@ -225,6 +249,19 @@ try {
     const ctx=canvas.getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,4,4);
     const blob=await new Promise(resolve=>canvas.toBlob(resolve));window.assets.registerAsset('export-image',blob);
     window.store.setState({strokes:[],textBlocks:[{id:'export',pageId:'other',x:0,y:0,width:300,zIndex:10,contentHTML:'<p>Export keeps text<br>and line breaks</p><img data-asset-id="export-image" src="about:blank" style="width:100px;height:100px">'}]});
+  });
+  // Keep the entire stroke above the text. Verify the actual PNG has two
+  // separate blue spans with a gap at the eraser, even after undo/redo.
+  await page.evaluate(()=>{
+    const state=window.store.getState();
+    state.spatialIndex.sync([]);
+    state.setActiveTool('shape');state.setShapeType('line');
+    state.setShapeWidth(4);state.setShapeColor('#0000ff');
+  });
+  await drag(400,150,800,150);
+  await page.mouse.click(600,150,{button:'right'});
+  await page.evaluate(()=>{
+    window.stack.undo();window.stack.redo();
     window.ui.getState().setExportOpen(true);
   });
   const download=page.waitForEvent('download');
@@ -238,9 +275,14 @@ try {
     const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);image.close();
     const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;let red=0,dark=0;
     for(let i=0;i<data.length;i+=4){if(data[i]>200&&data[i+1]<30&&data[i+2]<30)red++;if(data[i]<100&&data[i+1]<100&&data[i+2]<100)dark++;}
-    return {red,dark};
+    const columns=new Set();
+    for(let i=0;i<data.length;i+=4) if(data[i]<20&&data[i+1]<20&&data[i+2]>230) columns.add((i/4)%canvas.width);
+    const spans=[...columns].filter(x=>!columns.has(x-1));
+    return {red,dark,blueSpans:spans.length,blueWidth:columns.size};
   },png.toString('base64'));
   assert.ok(pixels.red>20000,`original image must appear in PNG: ${JSON.stringify(pixels)}`);
+  assert.equal(pixels.blueSpans,2);
+  assert.ok(pixels.blueWidth>700 && pixels.blueWidth<780);
   assert.ok(pixels.dark>100,'text must appear in PNG');
   await page.evaluate(()=>{
     const current=window.store.getState().textBlocks;
