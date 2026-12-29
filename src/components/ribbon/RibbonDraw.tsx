@@ -18,7 +18,7 @@ import {
   SplitSquareVertical,
   Hand,
 } from 'lucide-react';
-import { useCanvasStore } from '../../store/useCanvasStore';
+import { readPen, useCanvasStore } from '../../store/useCanvasStore';
 import { RibbonDropdown } from './RibbonDropdown';
 
 export const RibbonDraw: React.FC = () => {
@@ -28,6 +28,14 @@ export const RibbonDraw: React.FC = () => {
     penColor,
     setPenColor,
     penWidth,
+    setHighlighterColor,
+    highlighterColor,
+    setHighlighterWidth,
+    highlighterWidth,
+    setPenOptions,
+    straighten,
+    pressureStrength,
+    smoothing,
     setPenWidth,
     eraserSize,
     setEraserSize,
@@ -56,6 +64,14 @@ export const RibbonDraw: React.FC = () => {
     penColor: state.penColor,
     setPenColor: state.setPenColor,
     penWidth: state.penWidth,
+    setHighlighterColor: state.setHighlighterColor,
+    highlighterColor: state.highlighterColor,
+    setHighlighterWidth: state.setHighlighterWidth,
+    highlighterWidth: state.highlighterWidth,
+    setPenOptions: state.setPenOptions,
+    straighten: state.straighten,
+    pressureStrength: state.pressureStrength,
+    smoothing: state.smoothing,
     setPenWidth: state.setPenWidth,
     eraserSize: state.eraserSize,
     setEraserSize: state.setEraserSize,
@@ -102,14 +118,18 @@ export const RibbonDraw: React.FC = () => {
     selectedShapeIds.length > 0 ||
     selectedTextBlockIds.length > 0;
 
-  const currentColor = activeTool === 'shape' || selectedShapeIds.length > 0 ? shapeColor : penColor;
+  const [pens, setPens] = useState(() => [0, 1, 2].map(i => readPen('notes_pen_' + i)));
+  const width = activeTool === 'shape' ? shapeWidth : activeTool === 'highlighter' ? highlighterWidth : penWidth;
+  const setWidth = activeTool === 'shape' ? setShapeWidth : activeTool === 'highlighter' ? setHighlighterWidth : setPenWidth;
+  const currentColor = activeTool === 'highlighter' ? highlighterColor : activeTool === 'shape' || selectedShapeIds.length > 0 ? shapeColor : penColor;
 
   const handleColorClick = (color: string, index: number) => {
     if (currentColor === color) {
       // Второе нажатие: открываем выбор палитры для замены этого слота
       setEditingColorIndex(index);
     } else {
-      if (activeTool === 'shape' || selectedShapeIds.length > 0) {
+      if (activeTool === 'highlighter') setHighlighterColor(color);
+      else if (activeTool === 'shape' || selectedShapeIds.length > 0) {
         setShapeColor(color);
         updateSelectedShapesColor(color);
       } else {
@@ -118,7 +138,7 @@ export const RibbonDraw: React.FC = () => {
         if (selectedShapeIds.length > 0) {
           updateSelectedShapesColor(color);
         }
-        if (activeTool !== 'pen' && activeTool !== 'highlighter') {
+        if (activeTool !== 'pen') {
           setActiveTool('pen');
         }
       }
@@ -279,7 +299,7 @@ export const RibbonDraw: React.FC = () => {
         >
           <HighlighterIcon
             size={16}
-            style={{ color: activeTool === 'highlighter' ? '#d4b106' : undefined }}
+            style={{ color: activeTool === 'highlighter' ? highlighterColor : undefined }}
           />
           <span className="tool-btn-label">Маркер</span>
         </button>
@@ -304,7 +324,8 @@ export const RibbonDraw: React.FC = () => {
                 autoFocus
                 onChange={(e) => {
                   updateQuickColor(idx, e.target.value);
-                  if (activeTool === 'shape' || selectedShapeIds.length > 0) {
+                  if (activeTool === 'highlighter') setHighlighterColor(e.target.value);
+                  else if (activeTool === 'shape' || selectedShapeIds.length > 0) {
                     setShapeColor(e.target.value);
                     updateSelectedShapesColor(e.target.value);
                   } else {
@@ -335,13 +356,14 @@ export const RibbonDraw: React.FC = () => {
             value={currentColor}
             onChange={(e) => {
               const val = e.target.value;
-              if (activeTool === 'shape' || selectedShapeIds.length > 0) {
+              if (activeTool === 'highlighter') setHighlighterColor(val);
+              else if (activeTool === 'shape' || selectedShapeIds.length > 0) {
                 setShapeColor(val);
                 updateSelectedShapesColor(val);
               } else {
                 setPenColor(val);
                 setShapeColor(val);
-                if (activeTool !== 'pen' && activeTool !== 'highlighter') {
+                if (activeTool !== 'pen') {
                   setActiveTool('pen');
                 }
               }
@@ -360,10 +382,10 @@ export const RibbonDraw: React.FC = () => {
             ref={widthBtnRef}
             className="tool-btn"
             onClick={() => setIsWidthMenuOpen(!isWidthMenuOpen)}
-            title="Толщина линии пера или фигуры (кликните для настройки)"
+            title="Толщина линии и настройки пера"
           >
-            <Minus size={16} strokeWidth={Math.min(6, Math.max(1.5, activeTool === 'shape' ? shapeWidth : penWidth))} />
-            <span className="tool-btn-label">{activeTool === 'shape' ? shapeWidth : penWidth} px</span>
+            <Minus size={16} strokeWidth={Math.min(6, Math.max(1.5, width))} />
+            <span className="tool-btn-label">{width} px</span>
             <ChevronDown size={11} className="chevron" />
           </button>
 
@@ -372,8 +394,8 @@ export const RibbonDraw: React.FC = () => {
             onClose={() => setIsWidthMenuOpen(false)}
             anchorRef={widthBtnRef}
             className="width-slider-menu"
-            minWidth={220}
-            style={{ padding: '12px' }}
+            minWidth={260}
+            style={{ padding: '12px', width: 260, maxHeight: '65dvh', overflowY: 'auto' }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
               <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
@@ -382,16 +404,15 @@ export const RibbonDraw: React.FC = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <input
                   type="number"
-                  min="1"
-                  max="50"
-                  value={activeTool === 'shape' ? shapeWidth : penWidth}
+                  min="0.5"
+                  max="50" step="0.1"
+                  value={width}
                   onChange={(e) => {
-                    const val = Math.max(1, Math.min(50, Number(e.target.value) || 1));
-                    setPenWidth(val);
-                    setShapeWidth(val);
+                    const val = Math.max(.5, Math.min(50, Number(e.target.value) || .5));
+                    setWidth(val);
                   }}
                   style={{
-                    width: '46px',
+                    width: '60px',
                     padding: '2px 4px',
                     border: '1px solid var(--color-border)',
                     borderRadius: '4px',
@@ -408,14 +429,13 @@ export const RibbonDraw: React.FC = () => {
             {/* Ползунок */}
             <input
               type="range"
-              min="1"
-              max="40"
-              step="1"
-              value={activeTool === 'shape' ? shapeWidth : penWidth}
+              min="0.5"
+              max="50"
+              step="0.1"
+              value={width}
               onChange={(e) => {
                 const val = Number(e.target.value);
-                setPenWidth(val);
-                setShapeWidth(val);
+                setWidth(val);
               }}
               style={{ width: '100%', cursor: 'pointer', margin: '6px 0 10px 0' }}
             />
@@ -435,24 +455,23 @@ export const RibbonDraw: React.FC = () => {
             >
               <div
                 style={{
-                  height: `${Math.min(28, activeTool === 'shape' ? shapeWidth : penWidth)}px`,
+                  height: `${Math.min(28, width)}px`,
                   width: '100%',
                   backgroundColor: currentColor,
-                  borderRadius: `${(activeTool === 'shape' ? shapeWidth : penWidth) / 2}px`,
+                  borderRadius: `${(width) / 2}px`,
                 }}
               />
             </div>
 
             {/* Быстрые пресеты */}
             <div style={{ display: 'flex', gap: '6px', marginTop: '10px' }}>
-              {[1, 3, 5, 8, 16, 24].map((w) => (
+              {(activeTool === 'highlighter' ? [4, 8, 12, 16, 20, 30] : [.5, 1, 1.5, 2, 3, 5]).map((w) => (
                 <button
                   key={w}
-                  className={`tool-btn icon-only ${(activeTool === 'shape' ? shapeWidth : penWidth) === w ? 'active' : ''}`}
+                  className={`tool-btn icon-only ${(width) === w ? 'active' : ''}`}
                   style={{ flex: 1, height: '24px', fontSize: '11px' }}
                   onClick={() => {
-                    setPenWidth(w);
-                    setShapeWidth(w);
+                    setWidth(w);
                     setIsWidthMenuOpen(false);
                   }}
                 >
@@ -460,6 +479,37 @@ export const RibbonDraw: React.FC = () => {
                 </button>
               ))}
             </div>
+            {activeTool === 'pen' && (
+              <div style={{ display: 'grid', gap: 10, marginTop: 14, fontSize: 12 }}>
+                <label>Сглаживание · {smoothing}%
+                  <input style={{ width: '100%' }} type="range" min="0" max="100" value={smoothing}
+                    onChange={e => setPenOptions({ smoothing: Number(e.target.value) })} />
+                </label>
+                <label>Нажим стилуса · {pressureStrength ? Math.round(pressureStrength * 100) + '%' : 'выкл.'}
+                  <input style={{ width: '100%' }} type="range" min="0" max="100" value={Math.round(pressureStrength * 100)}
+                    onChange={e => setPenOptions({ pressureStrength: Number(e.target.value) / 100 })} />
+                </label>
+                <label><input type="checkbox" checked={straighten}
+                  onChange={e => setPenOptions({ straighten: e.target.checked })} /> Выпрямлять при удержании (0,5 с)</label>
+                <strong>Мои перья</strong>
+                {pens.map((pen, i) => (
+                  <div key={i} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <button className="tool-btn" disabled={!pen} onClick={() => {
+                      if (pen) setPenOptions(pen);
+                      setIsWidthMenuOpen(false);
+                    }}>
+                      <PenIcon size={15} color={pen?.penColor} />
+                      {pen ? pen.penWidth + ' px' : 'Пусто'}
+                    </button>
+                    <button className="tool-btn" onClick={() => {
+                      const next = { penWidth, penColor, smoothing, pressureStrength, straighten };
+                      setPens(pens.map((p, index) => i === index ? next : p));
+                      try { localStorage.setItem('notes_pen_' + i, JSON.stringify(next)); } catch { /* session only */ }
+                    }}>{pen ? 'Заменить' : 'Сохранить'}</button>
+                  </div>
+                ))}
+              </div>
+            )}
           </RibbonDropdown>
         </div>
       </div>

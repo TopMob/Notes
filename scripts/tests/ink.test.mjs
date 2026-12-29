@@ -32,3 +32,18 @@ test('concave lasso splits several intervals even without input points inside',(
   assert.deepEqual(xs(pieces),[[0,1],[1,3],[3,7],[7,9],[9,10]]);
   assert.deepEqual(pieces.map(s=>s.offset),[0,1,3,7,9]);
 });
+
+import { smoothPen, canStraighten } from '../../src/canvas/stroke/pen.ts';
+test('pen preserves corners, endpoints and disabled smoothing',()=>{
+  const path=[p(0),p(4),p(4,4)];
+  assert.deepEqual(smoothPen(path,100,1),path);
+  assert.equal(smoothPen(path,0,1),path);
+  const mid=smoothPen([p(0),p(10,2),p(20)],100,4)[1];
+  assert.ok(mid.y>=1.8 && mid.y<2);
+});
+test('hold straightens long near-lines only',()=>{
+  assert.equal(canStraighten([p(0),p(20,1),p(40)],1),true);
+  assert.equal(canStraighten([p(0),p(5,1),p(10)],1),false);
+  assert.equal(canStraighten([p(0),p(40,40),p(80)],1),false);
+  assert.equal(canStraighten([p(0),p(80),p(0)],1),false);
+});

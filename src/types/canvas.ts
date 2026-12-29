@@ -27,6 +27,9 @@ export type ToolType =
 export type ShapeType = 'line' | 'arrow' | 'rect' | 'ellipse' | 'axis';
 
 export interface Stroke {
+  // Legacy ink without a path mode keeps its perfect-freehand rendering.
+  pathMode?: 'polyline';
+  pressureStrength?: number;
   id: string;
   pageId: string;
   tool: 'pen' | 'highlighter';

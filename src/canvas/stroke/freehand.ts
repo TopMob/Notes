@@ -48,6 +48,31 @@ export function drawStrokeToCanvas(ctx: CanvasRenderingContext2D, stroke: Stroke
     ctx.globalCompositeOperation = 'multiply';
   }
 
+  if (stroke.pathMode === 'polyline' && stroke.pressureStrength) {
+    // Taper each segment and join with round discs in one fill.
+    const radius = (p: Stroke['points'][number]) => stroke.baseWidth / 2 *
+      (1 + (Math.max(0, Math.min(1, p.pressure ?? .5)) - .5) * 1.6 * stroke.pressureStrength!);
+    ctx.beginPath();
+    for (let i = 0; i < stroke.points.length; i++) {
+      const p = stroke.points[i], q = stroke.points[i + 1], r = radius(p);
+      ctx.moveTo(p.x + r, p.y);
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      if (!q) break;
+      const length = Math.hypot(q.x - p.x, q.y - p.y);
+      if (!length) continue;
+      const nx = (q.y - p.y) / length, ny = (p.x - q.x) / length;
+      const end = radius(q);
+      ctx.moveTo(p.x + nx * r, p.y + ny * r);
+      ctx.lineTo(q.x + nx * end, q.y + ny * end);
+      ctx.lineTo(q.x - nx * end, q.y - ny * end);
+      ctx.lineTo(p.x - nx * r, p.y - ny * r);
+      ctx.closePath();
+    }
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
   // Одиночная точка (клик)
   if (stroke.points.length === 1) {
     const p = stroke.points[0];
@@ -58,15 +83,14 @@ export function drawStrokeToCanvas(ctx: CanvasRenderingContext2D, stroke: Stroke
     return;
   }
 
-  // Два первых штриха: плавный сегмент линии
-  if (stroke.points.length === 2) {
-    const [p0, p1] = stroke.points;
+  if (stroke.points.length === 2 || stroke.pathMode === 'polyline') {
+    const [p0] = stroke.points;
     ctx.lineWidth = stroke.baseWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
+    for (let i = 1; i < stroke.points.length; i++) ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
     ctx.stroke();
     ctx.restore();
     return;

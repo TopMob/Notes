@@ -41,8 +41,29 @@ try {
   assert.equal(restored.shapes,1);
   console.log({before,erased,restored});
 
+  await page.getByTitle('Перо для рукописного ввода',{exact:true}).click();
+  const width = page.getByTitle('Толщина линии и настройки пера');
+  await width.click();
+  const menu = page.locator('.width-slider-menu');
+  await menu.getByRole('button',{name:'Сохранить',exact:true}).first().click();
+  await menu.getByRole('button',{name:'3',exact:true}).click();
+  assert.match(await width.innerText(),/3 px/);
+  await width.click();
+  await menu.getByRole('button',{name:'1.5 px',exact:true}).click();
+  assert.match(await width.innerText(),/1.5 px/);
+  await page.mouse.move(x+100,y+350);
+  await page.mouse.down();
+  await page.mouse.move(x+200,y+354);
+  await page.mouse.move(x+300,y+350);
+  await page.waitForTimeout(650);
+  await page.mouse.up();
+  const saved = await page.evaluate(async () => (await import('/src/store/useCanvasStore.ts')).useCanvasStore.getState().strokes.at(-1));
+  assert.equal(saved.points.length,2);
+  assert.equal(saved.baseWidth,1.5);
+
   const details = await page.evaluate(async () => {
     const {drawStrokeToCanvas} = await import('/src/canvas/stroke/freehand.ts');
+    const {smoothPen} = await import('/src/canvas/stroke/pen.ts');
     const side = 40;
     const c = document.createElement('canvas');
     c.width=c.height=side;
@@ -59,7 +80,7 @@ try {
     title('Мелкие восьмёрки в Notes',26,42,'bold 26px Arial');
     title('Один и тот же жест из 23 точек. Пиксели увеличены в 5 раз.',26,74);
     const sizes = [8,10,12,16,22];
-    const variants = ['Перо 3 px','Перо 2 px','Перо 1 px','По точкам, 3 px'];
+    const variants = ['Прежнее 3 px','Новое 2 px','Новое 1,5 px','Новое 1 px'];
     const results=[];
     for(const [col,h] of sizes.entries()) {
       const px=230+col*131;
@@ -73,12 +94,9 @@ try {
         const py=199+idx*146;
         if(!col) title(label,26,py+5);
         ctx.clearRect(0,0,side,side);
-        const baseWidth=[3,2,1,3][idx];
-        if(idx<3) drawStrokeToCanvas(ctx,{points,baseWidth,color:'#231b3d',opacity:1,blendMode:'source-over'});
-        else {
-          ctx.lineWidth=baseWidth; ctx.lineJoin='round'; ctx.lineCap='round'; ctx.strokeStyle='#231b3d';
-          ctx.beginPath(); for(const p of points) ctx.lineTo(p.x,p.y); ctx.stroke();
-        }
+        const baseWidth=[3,2,1.5,1][idx];
+        drawStrokeToCanvas(ctx,{points:idx?smoothPen(points,40,1):points,pathMode:idx?'polyline':undefined,
+          baseWidth,color:'#231b3d',opacity:1,blendMode:'source-over'});
         // Count fully enclosed regions of at least two background pixels at 50% coverage.
         const pixels=ctx.getImageData(0,0,side,side).data;
         const seen=new Set();
@@ -101,11 +119,12 @@ try {
       }
       results.push(row);
     }
-    title('Внизу — контрольная линия без сглаживания траектории.',26,736,'16px Arial');
+    title('Новое перо — сглаживание 40%, нажим отключён.',26,736,'16px Arial');
     document.body.replaceChildren(chart);
     return results;
   });
   console.table(details);
+  assert.ok(details.every(row=>row['Новое 1,5 px']===2));
   if(process.env.NOTES_INK_CHART) await page.locator('#samples').screenshot({path:process.env.NOTES_INK_CHART});
 } finally {
   await browser?.close();

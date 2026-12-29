@@ -8,6 +8,7 @@ import { BackgroundLayer } from './BackgroundLayer';
 import { TextOverlay } from '../text/TextOverlay';
 import { drawStrokeToCanvas } from '../../canvas/stroke/freehand';
 import { drawShapeToCanvas, snapShapeEndPoint, computeShapeBounds, isShapeHitByEraser } from '../../canvas/stroke/shapes';
+import { smoothPen, canStraighten } from '../../canvas/stroke/pen';
 import { simplifyDouglasPeucker } from '../../canvas/stroke/simplify';
 import { erasePointsFromStroke } from '../../canvas/stroke/eraser';
 import { Point, Stroke, ShapeObject, ViewportSize, Camera } from '../../types/canvas';
@@ -32,6 +33,7 @@ export const InfiniteCanvas: React.FC = () => {
   useEffect(() => () => {
     contentFrame.cancel();
     cursorFrame.cancel();
+    clearTimeout(straightTimer.current);
     previewFrame.cancel();
   }, [contentFrame, cursorFrame, previewFrame]);
 
@@ -121,6 +123,9 @@ export const InfiniteCanvas: React.FC = () => {
   // Состояние активного рисования
   const isPointerDownRef = useRef(false);
   const isRightClickEraserRef = useRef(false);
+  const straightTimer = useRef<ReturnType<typeof setTimeout>>();
+  const straight = useRef(false);
+  const penPressure = useRef(0);
   const strokePointsRef = useRef<Point[]>([]);
   const strokeBoundsRef = useRef(Viewport.computeBounds([]));
   const shapeAnchorRef = useRef<Point | null>(null);
@@ -718,6 +723,7 @@ export const InfiniteCanvas: React.FC = () => {
   }, [renderSelectionAndCursorLayer, drawSelectionAndCursorLayer]);
 
   const triggerMouseChordUndo = useCallback((e: React.MouseEvent | MouseEvent | React.PointerEvent) => {
+    clearTimeout(straightTimer.current);
     previewFrame.cancel();
     e.preventDefault();
     e.stopPropagation();
@@ -1106,6 +1112,8 @@ export const InfiniteCanvas: React.FC = () => {
         pressure: e.pressure > 0 ? e.pressure : 0.5,
         t: Date.now(),
       };
+      straight.current = false;
+      penPressure.current = activeTool === 'pen' && e.pointerType === 'pen' ? useCanvasStore.getState().pressureStrength : 0;
       strokePointsRef.current = [pt];
       strokeBoundsRef.current = Viewport.computeBounds([pt]);
 
@@ -1116,6 +1124,8 @@ export const InfiniteCanvas: React.FC = () => {
             id: 'temp',
             pageId: currentPageId || 'page-default',
             tool: activeTool,
+            pathMode: 'polyline',
+            pressureStrength: penPressure.current,
             points: [pt],
             color: activeTool === 'pen' ? penColor : highlighterColor,
             baseWidth: activeTool === 'pen' ? penWidth : highlighterWidth,
@@ -1261,6 +1271,13 @@ export const InfiniteCanvas: React.FC = () => {
     }
   };
 
+  const inkPath = (raw: Point[]): Pick<Stroke, 'points' | 'pathMode' | 'pressureStrength'> => {
+    if (activeTool !== 'pen') return { points: raw };
+    const points = straight.current ? [raw[0], raw[raw.length - 1]] :
+      smoothPen(raw, useCanvasStore.getState().smoothing, camera.zoom);
+    return { points, pathMode: 'polyline', pressureStrength: penPressure.current };
+  };
+
   const handleSinglePointerMove = (e: React.PointerEvent) => {
     // Проверка аккорда мыши (ЛКМ + ПКМ) во время движения
     if (checkAndHandleMouseChord(e)) {
@@ -1381,7 +1398,7 @@ export const InfiniteCanvas: React.FC = () => {
         bounds.maxY = Math.max(bounds.maxY, point.y + 4);
       }
 
-      previewFrame.request(() => {
+      const preview = () => previewFrame.request(() => {
         // Отрисовываем текущий штрих на activeCanvas
         const activeCanvas = activeCanvasRef.current;
         if (activeCanvas) {
@@ -1395,7 +1412,7 @@ export const InfiniteCanvas: React.FC = () => {
               id: 'temp',
               pageId: currentPageId || 'page-default',
               tool: activeTool,
-              points: strokePointsRef.current,
+              ...inkPath(strokePointsRef.current),
               color: activeTool === 'pen' ? penColor : highlighterColor,
               baseWidth: activeTool === 'pen' ? penWidth : highlighterWidth,
               opacity: activeTool === 'pen' ? 1.0 : 0.35,
@@ -1408,6 +1425,16 @@ export const InfiniteCanvas: React.FC = () => {
           }
         }
       });
+      preview();
+      clearTimeout(straightTimer.current);
+      if (activeTool === 'pen' && !straight.current && useCanvasStore.getState().straighten) {
+        straightTimer.current = setTimeout(() => {
+          if (isPointerDownRef.current && canStraighten(strokePointsRef.current, camera.zoom)) {
+            straight.current = true;
+            preview();
+          }
+        }, 500);
+      }
       return;
     }
 
@@ -1524,6 +1551,7 @@ export const InfiniteCanvas: React.FC = () => {
   };
 
   const handleSinglePointerUp = (e: React.PointerEvent | PointerEvent) => {
+    clearTimeout(straightTimer.current);
     previewFrame.cancel();
     useCanvasStore.getState().endInteraction();
     if ((e.buttons & 1) === 0 || (e.buttons & 2) === 0) {
@@ -1573,18 +1601,22 @@ export const InfiniteCanvas: React.FC = () => {
       const rawPoints = strokePointsRef.current;
       if (rawPoints.length > 0) {
         const pageId = currentPageId || useCanvasStore.getState().currentPageId || 'page-default';
-        const pointsToSave = rawPoints.length > 300 ? simplifyDouglasPeucker(rawPoints, 0.5) : [...rawPoints];
+        const ink = inkPath(rawPoints);
+        const width = activeTool === 'pen' ? penWidth : highlighterWidth;
+        if (ink.points.length > 300 && !ink.pressureStrength) {
+          ink.points = simplifyDouglasPeucker(ink.points, activeTool === 'pen' ? .12 / camera.zoom : .5);
+        }
 
         const newStroke: Stroke = {
           id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           pageId,
           tool: activeTool,
-          points: pointsToSave,
+          ...ink,
           color: activeTool === 'pen' ? penColor : highlighterColor,
           baseWidth: activeTool === 'pen' ? penWidth : highlighterWidth,
           opacity: activeTool === 'pen' ? 1.0 : 0.35,
           blendMode: activeTool === 'pen' ? 'source-over' : 'multiply',
-          bounds: Viewport.computeBounds(pointsToSave),
+          bounds: Viewport.computeBounds(ink.points, Math.max(4, width)),
           createdAt: Date.now(),
         };
 
@@ -1719,6 +1751,7 @@ export const InfiniteCanvas: React.FC = () => {
 
   // Отмена незавершённого одиночного штриха (буферизация при двухпальцевом жесте или palm rejection)
   const cancelActiveStroke = useCallback(() => {
+    clearTimeout(straightTimer.current);
     previewFrame.cancel();
     useCanvasStore.getState().endInteraction();
     strokePointsRef.current = [];

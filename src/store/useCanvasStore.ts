@@ -20,6 +20,28 @@ import { SpatialIndex } from '../canvas/engine/SpatialIndex';
 import { globalCommandStack } from '../canvas/history/CommandStack';
 import { recordAssetHistory, resetAssetHistory } from '../db/assetHistory';
 
+export interface PenOptions {
+  penWidth: number;
+  penColor: string;
+  smoothing: number;
+  pressureStrength: number;
+  straighten: boolean;
+}
+
+export function readPen(key: string): PenOptions | null {
+  try {
+    const pen = JSON.parse(localStorage.getItem(key) || 'null');
+    if (pen && Number.isFinite(pen.penWidth) && pen.penWidth >= .5 && pen.penWidth <= 50 &&
+        Number.isFinite(pen.smoothing) && pen.smoothing >= 0 && pen.smoothing <= 100 &&
+        Number.isFinite(pen.pressureStrength) && pen.pressureStrength >= 0 && pen.pressureStrength <= 1 &&
+        typeof pen.straighten === 'boolean' && /^#[0-9a-f]{6}$/i.test(pen.penColor)) {
+      const { penWidth, penColor, smoothing, pressureStrength, straighten } = pen;
+      return { penWidth, penColor, smoothing, pressureStrength, straighten };
+    }
+  } catch { /* Settings are optional in restricted storage. */ }
+  return null;
+}
+
 interface PageDirtyTracker {
   strokesPut: Map<string, Stroke>;
   strokesDelete: Set<string>;
@@ -87,6 +109,10 @@ interface CanvasState {
   activeTool: ToolType;
   penColor: string;
   penWidth: number;
+  smoothing: number;
+  pressureStrength: number;
+  straighten: boolean;
+  setPenOptions: (options: Partial<PenOptions>) => void;
   highlighterColor: string;
   highlighterWidth: number;
   shapeType: ShapeType;
@@ -391,8 +417,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     },
 
     activeTool: 'pen',
-    penColor: '#201f1e',
-    penWidth: 3,
+    ...(readPen('notes_pen') ?? {
+      penColor: '#201f1e', penWidth: 1.5, smoothing: 40, pressureStrength: 0, straighten: true,
+    }),
+    setPenOptions: options => {
+      const { penWidth, penColor, smoothing, pressureStrength, straighten } = get();
+      const next = { penWidth, penColor, smoothing, pressureStrength, straighten, ...options };
+      try { localStorage.setItem('notes_pen', JSON.stringify(next)); } catch { /* session only */ }
+      set(next);
+    },
     penCursorStyle: (localStorage.getItem('notes_cursor_style') as PenCursorStyle) || 'crosshair',
     setPenCursorStyle: (penCursorStyle) => {
       try {
@@ -469,8 +502,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
         get().clearSelection();
       }
     },
-    setPenColor: (color) => set({ penColor: color }),
-    setPenWidth: (width) => set({ penWidth: width }),
+    setPenColor: penColor => get().setPenOptions({ penColor }),
+    setPenWidth: penWidth => get().setPenOptions({ penWidth }),
     setHighlighterColor: (color) => set({ highlighterColor: color }),
     setHighlighterWidth: (width) => set({ highlighterWidth: width }),
     setShapeType: (shapeType) => set({ shapeType }),
