@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { useUiStore } from '../../store/useUiStore';
+import { IMAGE_MODE_KEY, imageMode } from '../../services/assets/assetManager';
 import { useOffline, registerOffline } from '../../offline';
 import { OFFLINE_OWNER } from '../../services/sync/outboxContext';
 import { useSyncStore } from '../../services/sync/syncEngine';
@@ -42,6 +43,7 @@ const MOUSE_OPTIONS: { id: MouseChordType; label: string }[] = [
 
 export const SettingsModal: React.FC = () => {
   const { isSettingsOpen, setSettingsOpen, theme, setTheme } = useUiStore();
+  const [images, setImages] = useState(imageMode);
   const offline = useOffline(state => state.status);
   const userId = useSyncStore(state => state.userId);
   const [copyState, setCopyState] = useState<'idle'|'copying'|'done'>('idle');
@@ -205,6 +207,23 @@ export const SettingsModal: React.FC = () => {
                     <small>Только для личного устройства. Любой, кто использует этот профиль браузера, сможет их прочитать. Выход из аккаунта отключит доступ.</small>
                   </span>
                 </label>}
+              </div>
+              <div className="settings-section">
+                <h4 className="settings-section-title"><label htmlFor="image-mode">Новые изображения</label></h4>
+                <select id="image-mode" className="image-mode" value={images} onChange={event => {
+                  localStorage.setItem(IMAGE_MODE_KEY, event.target.value);
+                  setImages(imageMode());
+                }}>
+                  <option value="lossless">PNG без потери качества</option>
+                  <option value="compact">PNG и сжатие фотографий JPEG</option>
+                  <option value="original">Сохранять исходные файлы</option>
+                </select>
+                <p className="settings-section-desc">
+                  {images === 'original' ? 'Файлы сохраняются без перекодирования.'
+                    : 'Подходящие PNG превращаются в WebP только при совпадении всех пикселей.'
+                  } {images === 'compact' && 'JPEG тоже сохраняются в WebP. Возможна потеря деталей и метаданных. Исходный JPEG в заметке не останется.'}
+                  {' '}Повторные вставки используют одну копию файла. Настройка действует в этом браузере.
+                </p>
               </div>
               {userId && <div className="settings-section">
                 <h4 className="settings-section-title">Записи до входа</h4>

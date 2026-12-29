@@ -94,16 +94,6 @@ export async function loadPageData(pageId: string): Promise<{
   const shapes = await db.getAllFromIndex('shapes', 'by-page', pageId);
   const textBlocks = await db.getAllFromIndex('textBlocks', 'by-page', pageId);
 
-  // Предзагрузка медиа-ассетов страницы в память для мгновенного отображения без битых ссылок
-  try {
-    const assets = await db.getAllFromIndex('assets', 'by-page', pageId);
-    for (const asset of assets) {
-      assetManager.registerAsset(asset.id, asset.blob);
-    }
-  } catch {
-    // ignore
-  }
-
   return { strokes, shapes, textBlocks };
 }
 

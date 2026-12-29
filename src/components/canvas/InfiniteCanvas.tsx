@@ -18,7 +18,7 @@ import { useUiStore } from '../../store/useUiStore';
 import { useShortcutsStore, MouseChordType } from '../../store/useShortcutsStore';
 import { GestureManager } from '../../canvas/input/GestureManager';
 import { assetManager } from '../../services/assets/assetManager';
-import { escapeHtml } from '../../utils/html';
+import { imageHTML } from '../../services/assets/imageHTML';
 
 export const InfiniteCanvas: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -211,14 +211,14 @@ export const InfiniteCanvas: React.FC = () => {
     async (file: File, screenPoint?: { x: number; y: number }) => {
       if (!currentPageId) return;
 
-      // 1. Мгновенный 0ms Object URL и локальное сохранение в IndexedDB
+      // 1. Сохранение изображения в IndexedDB
       const savedAsset = await assetManager.saveAsset(
         file,
         currentPageId,
         file.name
       ).catch(error => { alert(error.message); return null; });
       if (!savedAsset || useCanvasStore.getState().currentPageId !== currentPageId) return;
-      const { id: assetId, url, width: imgW } = savedAsset;
+      const { width: imgW } = savedAsset;
 
       // 2. Рассчитываем координаты вставки
       let worldPos: { x: number; y: number };
@@ -238,7 +238,7 @@ export const InfiniteCanvas: React.FC = () => {
         x: Math.round(worldPos.x),
         y: Math.round(worldPos.y),
         width: initialWidth,
-        contentHTML: `<div class="image-wrapper"><img src="${url}" data-asset-id="${escapeHtml(assetId)}" alt="${escapeHtml(file.name || 'Изображение')}" style="max-width: 100%; border-radius: 6px; display: block; margin: 6px 0;" /></div><p><br></p>`,
+        contentHTML: imageHTML(savedAsset, file.name),
         zIndex: 10 + useCanvasStore.getState().textBlocks.length,
       };
 

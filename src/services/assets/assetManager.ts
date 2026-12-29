@@ -2,6 +2,27 @@ import { getDB } from '../../db/idb';
 import { compressImageForUpload, CompressedImageResult } from './imageCompression';
 export const ASSET_READY_EVENT = 'notes-asset-ready';
 
+export const IMAGE_MODE_KEY = 'notes_image_mode';
+export function imageMode() {
+  const mode = localStorage.getItem(IMAGE_MODE_KEY);
+  return mode === 'original' || mode === 'compact' ? mode : 'lossless';
+}
+
+async function prepareImage(file: Blob) {
+  if (file.size < 24 * 1024 || file.size > 24 * 1024 * 1024 || typeof Worker === 'undefined') return file;
+  const mode = imageMode();
+  if (mode === 'original' || !(file.type === 'image/png' || (mode === 'compact' && file.type === 'image/jpeg'))) return file;
+  try {
+    const { optimizeInWorker } = await import('./imageWorker');
+    return await optimizeInWorker(file);
+  } catch { return file; }
+}
+
+async function contentId(blob: Blob) {
+  const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return 'asset_' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2,'0')).join('');
+}
+
 class AssetManager {
   private urlCache = new Map<string, string>();
   private blobCache = new Map<string, Blob>();
@@ -59,55 +80,49 @@ class AssetManager {
     return url;
   }
 
-  /**
-   * Мгновенное сохранение вставки изображения:
-   * 1. URL создаётся синхронно (0ms), изображение тут же появляется на экране.
-   * 2. Оригинальный Blob без сжатия асинхронно сохраняется в IndexedDB (local-first без потерь).
-   */
   public async saveAsset(
     fileOrBlob: Blob,
     pageId?: string,
     name?: string
   ): Promise<{ id: string; url: string; width: number; height: number }> {
-    const id = `asset_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    const release = this.retain(id);
-    const url = this.registerAsset(id, fileOrBlob);
-
+    const blob = await prepareImage(fileOrBlob);
+    const mimeType = blob.type || 'image/png';
+    const reusable = !!crypto.subtle && blob.size <= 32 * 1024 * 1024;
+    let id = reusable ? await contentId(blob) : 'asset_' + crypto.randomUUID();
     let width = 0;
     let height = 0;
-
-    // Быстрое определение геометрических размеров в фоне
-    try {
-      if (typeof createImageBitmap !== 'undefined') {
-        const bmp = await createImageBitmap(fileOrBlob);
-        width = bmp.width;
-        height = bmp.height;
-        bmp.close();
-      }
-    } catch {
-      // ignore
-    }
-
-    // Локальное сохранение оригинального бинарного Blob в IndexedDB
     try {
       const db = await getDB();
-      await db.put('assets', {
-        id,
-        pageId,
-        blob: fileOrBlob,
-        mimeType: fileOrBlob.type || 'image/png',
-        name,
-        width,
-        height,
-        createdAt: Date.now(),
-      });
+      const existing = reusable ? await db.get('assets', id) : undefined;
+      // Imported records can have arbitrary IDs. Never overwrite another image.
+      const duplicate = existing && existing.mimeType === mimeType &&
+        existing.blob.size === blob.size && await contentId(existing.blob) === id;
+      if (existing && !duplicate) id = 'asset_' + crypto.randomUUID();
+      if (duplicate) {
+        width = existing.width || 0;
+        height = existing.height || 0;
+      }
+      if (!width || !height) {
+        try {
+          const bmp = await createImageBitmap(blob);
+          width = bmp.width;
+          height = bmp.height;
+          bmp.close();
+        } catch { /* The browser may still display the original format. */ }
+      }
+      const tx = db.transaction('assets','readwrite');
+      const current = await tx.store.get(id);
+      if (!current) {
+        const storedName = name && fileOrBlob.type !== mimeType ? name.replace(/\.[^.]*$/, '') + '.webp' : name;
+        await Promise.all([tx.store.add({ id, pageId, blob, mimeType, name:storedName, width, height, createdAt:Date.now() }), tx.done]);
+      }
+      await tx.done;
     } catch (err) {
-      release();
-      this.revoke(id);
       console.error('[AssetManager] Failed to persist image:', err);
       throw new Error('Не удалось сохранить изображение на устройстве. Освободите место и повторите вставку.');
     }
-
+    const release = this.retain(id);
+    const url = this.registerAsset(id, blob);
     // Allow the caller to mount the image and acquire its own lease.
     setTimeout(release, 5000);
     return { id, url, width, height };

@@ -6,7 +6,9 @@ import { useCanvasStore } from '../../store/useCanvasStore';
 import { globalCommandStack } from '../../canvas/history/CommandStack';
 import { convertPowersToSuperscript, handlePowerKeyDown } from '../../utils/mathText';
 import { assetManager, ASSET_READY_EVENT } from '../../services/assets/assetManager';
+import { useUiStore } from '../../store/useUiStore';
 import { editorHTML } from './editorHTML';
+import { imageHTML } from '../../services/assets/imageHTML';
 import { escapeHtml } from '../../utils/html';
 
 interface TextBlockViewProps {
@@ -122,16 +124,16 @@ export const TextBlockView = React.memo(function TextBlockView({
     return () => { active = false; };
   }, [block.id, block.contentHTML]);
 
-  // Keep live images owned while mounted, including asynchronous hydration.
+  const exportingImages = useUiStore(state => state.isExportOpen && block.contentHTML.includes('data-asset-id'));
   useEffect(() => {
     if (!contentRef.current || !block.contentHTML.includes('data-asset-id')) return;
-    let active = true;
+    let active = false;
     const images = new Map<string, HTMLImageElement[]>();
     for (const img of contentRef.current.querySelectorAll<HTMLImageElement>('img[data-asset-id]')) {
       const id = img.getAttribute('data-asset-id');
       if (id) images.set(id, [...(images.get(id) || []), img]);
     }
-    const release = [...images.keys()].map(id => assetManager.retain(id));
+    let release: (() => void)[] = [];
     const hydrate = async (id: string) => {
       const imgs = images.get(id);
       if (!imgs) return;
@@ -141,15 +143,37 @@ export const TextBlockView = React.memo(function TextBlockView({
         if (img.isConnected && img.getAttribute('data-asset-id') === id && img.src !== url) img.src = url;
       }
     };
-    for (const id of images.keys()) void hydrate(id);
     const onReady = (event: Event) => { void hydrate((event as CustomEvent<string>).detail); };
-    window.addEventListener(ASSET_READY_EVENT, onReady);
-    return () => {
+    const show = () => {
+      if (active) return;
+      active = true;
+      release = [...images.keys()].map(id => assetManager.retain(id));
+      window.addEventListener(ASSET_READY_EVENT, onReady);
+      for (const id of images.keys()) void hydrate(id);
+    };
+    const releaseUrls = () => {
       active = false;
       window.removeEventListener(ASSET_READY_EVENT, onReady);
       release.forEach(dispose => dispose());
+      release = [];
     };
-  }, [block.contentHTML]);
+    const items = [...images.values()].flat();
+    // Legacy images without dimensions need a real decode to establish layout.
+    if (exportingImages || typeof IntersectionObserver === 'undefined' ||
+        items.some(img => !img.hasAttribute('width') || !img.hasAttribute('height'))) {
+      show();
+      return releaseUrls;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) show();
+      else {
+        for (const img of items) img.removeAttribute('src');
+        releaseUrls();
+      }
+    }, { rootMargin:'500px' });
+    observer.observe(contentRef.current);
+    return () => { observer.disconnect(); releaseUrls(); };
+  }, [block.contentHTML, exportingImages]);
 
   // Перетаскивание блока за верхний хендл (только ЛКМ)
   const handleDragPointerDown = (e: React.PointerEvent) => {
@@ -513,19 +537,18 @@ export const TextBlockView = React.memo(function TextBlockView({
       e.preventDefault();
       e.stopPropagation();
 
-      // Мгновенный 0ms Object URL и локальное сохранение в IndexedDB
+      // Сохранение изображения в IndexedDB
       const savedAsset = await assetManager.saveAsset(
         imageFile,
         block.pageId,
         imageFile.name
       ).catch(error => { alert(error.message); return null; });
-      if (!savedAsset) return;
-      const { id: assetId, url } = savedAsset;
+      if (!savedAsset || !contentRef.current?.isConnected) return;
 
-      const imgHtml = `<div class="image-wrapper"><img src="${url}" data-asset-id="${escapeHtml(assetId)}" alt="${escapeHtml(imageFile.name || 'Изображение')}" style="max-width: 100%; border-radius: 6px; display: block; margin: 6px 0;" /></div><p><br></p>`;
+      const imgHtml = imageHTML(savedAsset, imageFile.name);
 
       try {
-        const success = document.execCommand('insertHTML', false, imgHtml);
+        const success = document.activeElement === contentRef.current && document.execCommand('insertHTML', false, imgHtml);
         if (!success && contentRef.current) {
           contentRef.current.innerHTML += imgHtml;
         }
@@ -561,12 +584,11 @@ export const TextBlockView = React.memo(function TextBlockView({
           block.pageId,
           file.name
         ).catch(error => { alert(error.message); return null; });
-        if (!savedAsset) return;
-        const { id: assetId, url } = savedAsset;
-        const imgHtml = `<div class="image-wrapper"><img src="${url}" data-asset-id="${escapeHtml(assetId)}" alt="${escapeHtml(file.name || 'Изображение')}" style="max-width: 100%; border-radius: 6px; display: block; margin: 6px 0;" /></div><p><br></p>`;
+        if (!savedAsset || !contentRef.current?.isConnected) return;
+        const imgHtml = imageHTML(savedAsset, file.name);
 
         try {
-          const success = document.execCommand('insertHTML', false, imgHtml);
+          const success = document.activeElement === contentRef.current && document.execCommand('insertHTML', false, imgHtml);
           if (!success && contentRef.current) {
             contentRef.current.innerHTML += imgHtml;
           }

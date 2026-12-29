@@ -11,7 +11,7 @@ import { useCanvasStore } from '../../store/useCanvasStore';
 import { RibbonDropdown } from './RibbonDropdown';
 import { SymbolPickerDropdown } from './SymbolPickerDropdown';
 import { assetManager } from '../../services/assets/assetManager';
-import { escapeHtml } from '../../utils/html';
+import { imageHTML } from '../../services/assets/imageHTML';
 
 export const RibbonInsert: React.FC = () => {
   const {
@@ -183,7 +183,7 @@ export const RibbonInsert: React.FC = () => {
     const currentPageId = useCanvasStore.getState().currentPageId;
     if (!file || !currentPageId) return;
 
-    // Мгновенный 0ms Object URL и локальное сохранение в IndexedDB
+    // Сохранение изображения в IndexedDB
     const savedAsset = await assetManager.saveAsset(
       file,
       currentPageId,
@@ -195,11 +195,11 @@ export const RibbonInsert: React.FC = () => {
       alert('Страница сменилась во время загрузки. Вставьте картинку ещё раз на нужной странице.');
       return;
     }
-    const { id: assetId, url, width: imgW } = savedAsset;
+    const { width: imgW } = savedAsset;
 
     const targetWidth = Math.min(Math.max(imgW || 480, 260), 680);
     insertContent(
-      `<div class="image-wrapper"><img src="${url}" data-asset-id="${assetId}" alt="${escapeHtml(file.name)}" style="max-width: 100%; border-radius: 6px; display: block; margin: 6px 0;" /></div><p><br></p>`,
+      imageHTML(savedAsset, file.name),
       targetWidth
     );
   };

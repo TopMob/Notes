@@ -164,14 +164,23 @@ test('valid legacy structure retains aliases/trash; duplicate IDs and broken rel
   const orphan = structuredClone(data); orphan.pages[0].sectionId = 'missing'; assert.throws(() => validateLegacyBackup({ version: 1, data: orphan }));
 });
 
-test('image persistence failure revokes temporary URL and never reports success', async () => {
-  const originalRevoke = URL.revokeObjectURL; const revoked = [];
-  URL.revokeObjectURL = url => { revoked.push(url); originalRevoke(url); };
-  const { assetManager } = loadModule('src/services/assets/assetManager.ts', { '../../db/idb': { getDB: async () => ({ put: async () => { throw Error('QuotaExceededError'); } }) }, './imageCompression': {} });
+test('image persistence failure creates no temporary URL and never reports success', async () => {
+  const originalCreate = URL.createObjectURL;
+  let created = 0, writes = 0;
+  URL.createObjectURL = blob => { created++; return originalCreate(blob); };
+  const db = {
+    get: async () => undefined,
+    transaction: () => ({ store: {
+      get: async () => undefined,
+      add: async () => { writes++; throw Error('QuotaExceededError'); },
+    } }),
+  };
+  const { assetManager } = loadModule('src/services/assets/assetManager.ts', { '../../db/idb': { getDB: async () => db }, './imageCompression': {} });
   try {
     await assert.rejects(assetManager.saveAsset(new Blob(['image']), 'p'), /Не удалось сохранить изображение/);
-    assert.equal(revoked.length, 1);
-  } finally { URL.revokeObjectURL = originalRevoke; }
+    assert.equal(writes, 1);
+    assert.equal(created, 0);
+  } finally { URL.createObjectURL = originalCreate; }
 });
 
 test('reloading the same page first saves pending edits', async () => {

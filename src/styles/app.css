@@ -1176,6 +1176,17 @@
   font-style: normal;
 }
 
+.image-mode {
+  max-width: 100%;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  color: var(--ink);
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  font: inherit;
+}
+
 .text-block-content .image-wrapper {
   position: relative;
   margin: 8px 0;
