@@ -10,6 +10,7 @@ export interface InkEdit {
   width?: number;
   group?: boolean;
   offset?: number;
+  endpoint?: { key:'anchor'|'end'|'bend'; point:Point };
 }
 
 export function shapeCenter(shape: ShapeObject) {
@@ -26,9 +27,9 @@ export function shapePoint(shape: ShapeObject, p: Point): Point {
 
 export function shapeBounds(s: ShapeObject) {
   const { anchor: a, end: b } = s;
-  const corners = s.type === 'line' ? [a, b] : [a, b, { ...a, y: b.y }, { ...b, y: a.y }];
+  const corners = ['line','arrow','curve'].includes(s.type) ? [a, b] : [a, b, { ...a, y: b.y }, { ...b, y: a.y }];
   if (s.type === 'curve') {
-    const k=(s.style.bend ?? .5)/2;
+    const k=s.style.bend ?? .5;
     corners.push({...a,x:(a.x+b.x)/2-(b.y-a.y)*k,y:(a.y+b.y)/2+(b.x-a.x)*k});
   }
   const pad = s.type === 'arrow' ? Math.max(12, s.style.width * 3.5) :
@@ -58,6 +59,21 @@ export function transformInk(items: SpatialItem[], edit: InkEdit): SpatialItem[]
       const baseWidth = edit.width ?? item.baseWidth;
       return { ...item, ...group, points, baseWidth, color: edit.color ?? item.color,
         bounds: Viewport.computeBounds(points, baseWidth) };
+    }
+    if (edit.endpoint && ['line','arrow','curve'].includes(item.type)) {
+      // Bake the current orientation into the endpoints before moving one.
+      let anchor = shapePoint(item,item.anchor), end = shapePoint(item,item.end);
+      let bend = (item.style.bend ?? .5) * (item.reflected ? -1 : 1);
+      const {key,point} = edit.endpoint;
+      if (key === 'anchor') anchor = point;
+      else if (key === 'end') end = point;
+      else {
+        const dx = end.x-anchor.x, dy = end.y-anchor.y;
+        const cross = dx*(point.y-anchor.y)-dy*(point.x-anchor.x);
+        bend = Math.max(-2, Math.min(2, 2*cross/Math.max(.001,dx*dx+dy*dy)));
+      }
+      const updated = { ...item, anchor, end, rotation:0, reflected:false, style:{...item.style,bend} };
+      return { ...updated, bounds:shapeBounds(updated) };
     }
     const center = shapeCenter(item), next = map(center);
     const local = (p: Point) => ({ ...p, x: next.x + (p.x - center.x) * scale, y: next.y + (p.y - center.y) * scale });

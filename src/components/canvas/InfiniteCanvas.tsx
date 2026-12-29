@@ -1964,7 +1964,8 @@ export const InfiniteCanvas: React.FC = () => {
       {activeTool==='space' && <SpaceTool key={currentPageId} size={viewportSize}/>}
       {activeTool==='shape' && shapeType==='polyline' && <PolylineDraft key={currentPageId} size={viewportSize}/>}
       {selectionBounds && !selectedTextBlockIds.length && (activeTool === 'cursor' || activeTool === 'lasso') &&
-        <InkHandles bounds={selectionBounds} camera={camera} size={viewportSize} />}
+        <InkHandles bounds={selectionBounds} camera={camera} size={viewportSize}
+          shape={selectedShapeIds.length===1 && !selectedStrokeIds.length ? shapeMap.get(selectedShapeIds[0]) : undefined} />}
     </div>
   );
 };

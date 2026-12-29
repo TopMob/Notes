@@ -20,7 +20,7 @@ export interface Cut {
 export function eraserMask(a: XY, b: XY, radius: number, width: number): Mask {
   return {
     region: capsule(a, b, radius + width / 2),
-    // Only filled arrowheads need a polygon. All line intersections are analytic.
+    // Filled areas need a polygon. All line intersections are analytic.
     boundary: () => {
       const angle = Math.atan2(b.y - a.y, b.x - a.x);
       const points: Ring = [];
@@ -105,6 +105,13 @@ function splitFill(stroke: Stroke, mask: Mask, result: Cut) {
     rings[rings.length - 1].push([p.x, p.y]);
   }
   const boundary = [mask.boundary()];
+  const b = stroke.bounds;
+  const vertices = boundary[0];
+  if (vertices.every(([x])=>x<b.minX) || vertices.every(([x])=>x>b.maxX) ||
+      vertices.every(([,y])=>y<b.minY) || vertices.every(([,y])=>y>b.maxY)) {
+    result.outside.push({ ...stroke });
+    return;
+  }
   const convert = (poly: Ring[]): Stroke => {
     const points = poly.flatMap(ring => ring.map(([x, y], i) => ({ ...point(x, y), ringStart: i === 0 })));
     return { ...stroke, points, bounds: Viewport.computeBounds(points, 0) };

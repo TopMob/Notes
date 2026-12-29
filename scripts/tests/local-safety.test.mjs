@@ -451,3 +451,13 @@ test('hold recognition rejects digits and open scribbles, fits shapes and arrows
   assert.equal(fit([[0,0],[8,0],[8,9],[0,9],[0,0]]),undefined);
   assert.equal(fit([[0,0],[80,50],[30,40],[40,10],[100,100]]),undefined);
 });
+
+test('editing a rotated line endpoint keeps the opposite endpoint fixed',()=>{
+  const {transformInk,shapePoint}=loadModule('src/canvas/stroke/transform.ts');
+  const [line]=transformInk([sampleShape('line')],{angle:Math.PI/2});
+  const [changed]=transformInk([line],{endpoint:{key:'end',point:{x:50,y:150,t:0,pressure:.5}}});
+  assert.deepEqual(changed.anchor,shapePoint(line,line.anchor));
+  assert.equal(changed.end.y,150);
+  const [curve]=transformInk([sampleShape('curve')],{endpoint:{key:'bend',point:{x:0,y:100}}});
+  assert.equal(curve.style.bend,1);
+});

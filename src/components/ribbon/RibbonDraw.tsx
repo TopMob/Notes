@@ -139,7 +139,14 @@ export const RibbonDraw: React.FC = () => {
   const setWidth = activeTool === 'shape' ? setShapeWidth : activeTool === 'highlighter' ? setHighlighterWidth : setPenWidth;
   const currentColor = activeTool === 'highlighter' ? highlighterColor : activeTool === 'shape' || selectedShapeIds.length > 0 ? shapeColor : penColor;
 
+  const editInkColor = (color: string) => {
+    if ((!selectedStrokeIds.length && !selectedShapeIds.length) || selectedTextBlockIds.length) return false;
+    useCanvasStore.getState().editSelection({ color });
+    return true;
+  };
+
   const handleColorClick = (color: string, index: number) => {
+    if (editInkColor(color)) return;
     if (currentColor === color) {
       // Второе нажатие: открываем выбор палитры для замены этого слота
       setEditingColorIndex(index);
@@ -395,6 +402,7 @@ export const RibbonDraw: React.FC = () => {
             value={currentColor}
             onChange={(e) => {
               const val = e.target.value;
+              if (editInkColor(val)) return;
               if (activeTool === 'highlighter') setHighlighterColor(val);
               else if (activeTool === 'shape' || selectedShapeIds.length > 0) {
                 setShapeColor(val);
